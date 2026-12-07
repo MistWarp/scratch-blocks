@@ -5247,6 +5247,7 @@ Blockly.ScratchMsgs.locales["en"] =
     "LOOKS_EFFECT_PIXELATE": "pixelate",
     "LOOKS_EFFECT_MOSAIC": "mosaic",
     "LOOKS_EFFECT_BRIGHTNESS": "brightness",
+    "LOOKS_EFFECT_EXPOSURE": "exposure",
     "LOOKS_EFFECT_GHOST": "ghost",
     "LOOKS_CHANGEEFFECTBY": "change %1 effect by %2",
     "LOOKS_SETEFFECTTO": "set %1 effect to %2",

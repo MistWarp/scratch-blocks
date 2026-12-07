@@ -84,6 +84,7 @@ Blockly.Msg["LOOKS_EFFECT_PIXELATE"] = "pixelate";
 Blockly.Msg["LOOKS_EFFECT_MOSAIC"] = "mosaic";
 Blockly.Msg["LOOKS_EFFECT_BRIGHTNESS"] = "brightness";
 Blockly.Msg["LOOKS_EFFECT_GHOST"] = "ghost";
+Blockly.Msg["LOOKS_EFFECT_EXPOSURE"] = "exposure";
 Blockly.Msg["LOOKS_CHANGEEFFECTBY"] = "change %1 effect by %2";
 Blockly.Msg["LOOKS_SETEFFECTTO"] = "set %1 effect to %2";
 Blockly.Msg["LOOKS_CLEARGRAPHICEFFECTS"] = "clear graphic effects";
