@@ -171,3 +171,38 @@ function test_procedureColour_reporterAndBooleanCallsKeepPalette() {
     procedureColourTest_assertPalette(prototype, definition);
   });
 }
+
+function test_procedureColour_editsNotifyPrototypeAndEveryCaller() {
+  procedureColourTest_run(function(workspace) {
+    var definition = procedureColourTest_create(workspace, 'paint', '#70afce');
+    var prototype = definition.getInputTargetBlock('custom_block');
+    var blocks = [prototype];
+    for (var i = 0; i < 2; i++) {
+      var call = workspace.newBlock('procedures_call');
+      call.domToMutation(prototype.mutationToDom(true));
+      call.initSvg();
+      call.render();
+      blocks.push(call);
+    }
+    var changes = {};
+    var fire = Blockly.Events.fire;
+    Blockly.Events.fire = function(event) {
+      if (event.element == 'mutation') {
+        changes[event.blockId] = event;
+      }
+    };
+    try {
+      var mutation = prototype.mutationToDom(true);
+      mutation.setAttribute('customcolor', '#808080');
+      Blockly.Procedures.mutateCallersAndPrototype(prototype.getProcCode(), workspace, mutation);
+    } finally {
+      Blockly.Events.fire = fire;
+    }
+    blocks.forEach(function(block) {
+      var change = changes[block.id];
+      assertEquals(block.type, true, !!change);
+      assertEquals(true, change.oldValue.indexOf('#70afce') != -1);
+      assertEquals(true, change.newValue.indexOf('#808080') != -1);
+    });
+  });
+}
