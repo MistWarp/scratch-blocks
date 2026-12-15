@@ -519,12 +519,9 @@ Blockly.Procedures.mutateCallersAndPrototype = function(name, ws, mutation) {
     var callers = Blockly.Procedures.getCallers(name,
         defineBlock.workspace, defineBlock, true /* allowRecursive */);
     callers.push(prototypeBlock);
-    var oldMutations = callers.map(function(block) {
-      return block.mutationToDom();
-    });
     Blockly.Events.setGroup(true);
     for (var i = 0, caller; caller = callers[i]; i++) {
-      var oldMutationDom = oldMutations[i];
+      var oldMutationDom = caller.mutationToDom();
       var oldMutation = oldMutationDom && Blockly.Xml.domToText(oldMutationDom);
 
       // Preserve the block's existing shape

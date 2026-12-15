@@ -195,14 +195,19 @@ function test_procedureColour_editsNotifyPrototypeAndEveryCaller() {
       var mutation = prototype.mutationToDom(true);
       mutation.setAttribute('customcolor', '#808080');
       Blockly.Procedures.mutateCallersAndPrototype(prototype.getProcCode(), workspace, mutation);
+      var edits = changes;
+      changes = {};
+      blocks.forEach(function(block) {
+        var edit = edits[block.id];
+        assertEquals(block.type, true, !!edit);
+        assertEquals(true, edit.oldValue.indexOf('#70afce') != -1);
+        assertEquals(true, edit.newValue.indexOf('#808080') != -1);
+        edit.run(false);
+        assertEquals(block.type, false, changes[block.id].isNull());
+        assertEquals('#70afce', block.getCustomColor());
+      });
     } finally {
       Blockly.Events.fire = fire;
     }
-    blocks.forEach(function(block) {
-      var change = changes[block.id];
-      assertEquals(block.type, true, !!change);
-      assertEquals(true, change.oldValue.indexOf('#70afce') != -1);
-      assertEquals(true, change.newValue.indexOf('#808080') != -1);
-    });
   });
 }

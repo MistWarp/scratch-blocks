@@ -85,7 +85,7 @@ Blockly.ScratchBlocks.ProcedureUtils.callerDomToMutation = function(xmlElement) 
   
   // Load custom color from mutation
   if (xmlElement.hasAttribute('customcolor') || this.customColor_) {
-    this.setCustomColor(xmlElement.getAttribute('customcolor'));
+    this.setCustomColor(xmlElement.getAttribute('customcolor'), true);
   }
   
   if (this.return_ !== Blockly.PROCEDURES_CALL_TYPE_STATEMENT) {
@@ -141,7 +141,7 @@ Blockly.ScratchBlocks.ProcedureUtils.definitionDomToMutation = function(xmlEleme
 
   // Load custom color from mutation
   if (xmlElement.hasAttribute('customcolor') || this.customColor_) {
-    this.setCustomColor(xmlElement.getAttribute('customcolor'));
+    this.setCustomColor(xmlElement.getAttribute('customcolor'), true);
   }
 
   // Load custom folder from mutation
@@ -729,9 +729,10 @@ Blockly.ScratchBlocks.ProcedureUtils.addStringNumberExternal = function() {
 /**
  * Set a custom color for this procedure block and update all related blocks
  * @param {string} color The color in hex format (e.g., '#FF6680')
+ * @param {boolean=} opt_localOnly Apply only this block's mutation.
  * @public
  */
-Blockly.ScratchBlocks.ProcedureUtils.setCustomColor = function(color) {
+Blockly.ScratchBlocks.ProcedureUtils.setCustomColor = function(color, opt_localOnly) {
   var moreColors = Blockly.Colours.more;
   var colors = [moreColors.primary, moreColors.secondary,
     moreColors.tertiary, moreColors.quaternary];
@@ -744,7 +745,7 @@ Blockly.ScratchBlocks.ProcedureUtils.setCustomColor = function(color) {
   }
 
   var relatedBlocks = [this];
-  if (this.workspace && this.procCode_) {
+  if (!opt_localOnly && this.workspace && this.procCode_) {
     var allBlocks = this.workspace.getAllBlocks();
     for (var i = 0; i < allBlocks.length; i++) {
       var block = allBlocks[i];
