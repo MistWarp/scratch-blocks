@@ -823,3 +823,29 @@ Blockly.utils.startsWith = function(str, prefix) {
 Blockly.utils.toRadians = function(angleDegrees) {
   return angleDegrees * Math.PI / 180;
 };
+
+/**
+ * @param {!Element} element The element.
+ * @package
+ */
+Blockly.utils.moveToEnd = function(element) {
+  var parent = element.parentNode;
+  if (!parent || !element.nextSibling) {
+    return;
+  }
+  var size = function(node) {
+    return node.getElementsByTagName ? node.getElementsByTagName('*').length + 1 : 1;
+  };
+  var ownSize = size(element);
+  var laterSize = 0;
+  for (var node = element.nextSibling; node && laterSize < ownSize; node = node.nextSibling) {
+    laterSize += size(node);
+  }
+  if (laterSize >= ownSize) {
+    parent.appendChild(element);
+    return;
+  }
+  while (element.nextSibling) {
+    parent.insertBefore(element.nextSibling, element);
+  }
+};

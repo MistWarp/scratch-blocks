@@ -106,7 +106,6 @@ Blockly.FieldImage.prototype.init = function() {
 
   // Configure the field to be transparent with respect to tooltips.
   this.setTooltip(this.sourceBlock_);
-  Blockly.Tooltip.bindMouseEvents(this.imageElement_);
 };
 
 /**

@@ -102,7 +102,6 @@ Blockly.FieldLabel.prototype.init = function() {
 
   // Configure the field to be transparent with respect to tooltips.
   this.textElement_.tooltip = this.sourceBlock_;
-  Blockly.Tooltip.bindMouseEvents(this.textElement_);
   // Force a render.
   this.render_();
 };

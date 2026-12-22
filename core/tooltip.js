@@ -24,7 +24,8 @@
  * Second, set the 'tooltip' property on any SVG element that needs a tooltip.
  * If the tooltip is a string, then that message will be displayed.
  * If the tooltip is an SVG element, then that object's tooltip will be used.
- * Third, call Blockly.Tooltip.bindMouseEvents(e) passing the SVG element.
+ * Third, call Blockly.Tooltip.bindContainer(e) once on an HTML element that
+ * contains all of those SVG elements.
  * @author fraser@google.com (Neil Fraser)
  */
 'use strict';
@@ -138,19 +139,26 @@ Blockly.Tooltip.createDom = function() {
 };
 
 /**
- * Binds the required mouse events onto an SVG element.
- * @param {!Element} element SVG element onto which tooltip is to be bound.
+ * No-op, kept for callers outside this repository. See bindContainer.
+ * @param {!Element} _element SVG element that has a tooltip property.
  */
-Blockly.Tooltip.bindMouseEvents = function(element) {
-  Blockly.bindEvent_(element, 'mouseover', null,
-      Blockly.Tooltip.onMouseOver_);
-  Blockly.bindEvent_(element, 'mouseout', null,
-      Blockly.Tooltip.onMouseOut_);
+Blockly.Tooltip.bindMouseEvents = function(_element) {
+};
 
-  // Don't use bindEvent_ for mousemove since that would create a
-  // corresponding touch handler, even though this only makes sense in the
-  // context of a mouseover/mouseout.
-  element.addEventListener('mousemove', Blockly.Tooltip.onMouseMove_, false);
+/**
+ * @param {!Element} container Element holding the workspace and its flyout.
+ */
+Blockly.Tooltip.bindContainer = function(container) {
+  var delegate = function(name, handler) {
+    container.addEventListener(name, function(e) {
+      if (e.target.tooltip !== undefined && e.target.tooltip !== null) {
+        handler(e);
+      }
+    }, false);
+  };
+  delegate('mouseover', Blockly.Tooltip.onMouseOver_);
+  delegate('mouseout', Blockly.Tooltip.onMouseOut_);
+  delegate('mousemove', Blockly.Tooltip.onMouseMove_);
 };
 
 /**

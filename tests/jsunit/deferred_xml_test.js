@@ -312,29 +312,22 @@ function test_dragInsertKeepsStackInPlaceAndAttachesOnRelease() {
   });
 }
 
-function test_asyncWorkspaceClearCancellationUsesNewestTarget() {
+function test_cancelledLoadLeavesOnlyTheNewestTarget() {
   deferredXmlTest(function(ws, ctx, view, flush) {
-    // Force the frame-by-frame clear, which normally only big workspaces use.
-    var oldMax = Blockly.Xml.SYNC_CLEAR_MAX_BLOCKS;
-    Blockly.Xml.SYNC_CLEAR_MAX_BLOCKS = 100;
-    try {
-      for (var i = 0; i < 120; i++) ws.newBlock('deferred_test', 'old' + i);
-      var obsolete = 0;
-      var first = Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred(
-          Blockly.Xml.textToDom('<xml/>'), ws, {onDone: function() { obsolete++; }}, ctx);
-      assertEquals('Clearing yields before disposal', 120, ws.getAllBlocks().length);
-      first.cancel();
-      var replacement = {blocks: {newest: {id: 'newest', opcode: 'deferred_test',
-        topLevel: true, x: 10, y: 10, fields: {}, inputs: {}}}, scripts: ['newest'], comments: {}};
-      Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred(Blockly.Xml.textToDom('<xml/>'), ws, {}, replacement);
-      flush();
-      assertEquals(0, obsolete);
-      assertEquals(1, ws.getAllBlocks().length);
-      assertNotNull(ws.getBlockById('newest'));
-      assertNull(ws.getBlockById('near'));
-    } finally {
-      Blockly.Xml.SYNC_CLEAR_MAX_BLOCKS = oldMax;
-    }
+    for (var i = 0; i < 120; i++) ws.newBlock('deferred_test', 'old' + i);
+    var obsolete = 0;
+    var first = Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred(
+        Blockly.Xml.textToDom('<xml/>'), ws, {onDone: function() { obsolete++; }}, ctx);
+    assertEquals('The old sprite is gone at once', 0, ws.getAllBlocks().length);
+    first.cancel();
+    var replacement = {blocks: {newest: {id: 'newest', opcode: 'deferred_test',
+      topLevel: true, x: 10, y: 10, fields: {}, inputs: {}}}, scripts: ['newest'], comments: {}};
+    Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred(Blockly.Xml.textToDom('<xml/>'), ws, {}, replacement);
+    flush();
+    assertEquals(0, obsolete);
+    assertEquals(1, ws.getAllBlocks().length);
+    assertNotNull(ws.getBlockById('newest'));
+    assertNull(ws.getBlockById('near'));
   });
 }
 
@@ -765,54 +758,50 @@ function test_synchronousDescriptionLoadKeepsGoingPastABadScript() {
   });
 }
 
-function test_asyncClearTakesOldScriptsOutOfThePageAtOnce() {
+function test_clearForgetsEveryBlockOfAScript() {
   deferredXmlTest(function(ws, ctx, view, flush) {
-    var oldMax = Blockly.Xml.SYNC_CLEAR_MAX_BLOCKS;
-    Blockly.Xml.SYNC_CLEAR_MAX_BLOCKS = 10;
-    try {
-      var old = [];
-      for (var i = 0; i < 20; i++) {
-        var block = ws.newBlock('deferred_test', 'old' + i);
-        block.initSvg();
-        block.render(false);
-        old.push(block.getSvgRoot());
-      }
-      Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred(Blockly.Xml.textToDom('<xml/>'), ws, {}, ctx);
-      old.forEach(function(svg) {
-        assertNull('Old scripts leave the page before any frame', svg.parentNode);
-      });
-      flush();
-      assertNull(ws.getBlockById('old0'));
-      assertNotNull(ws.getBlockById('near'));
-    } finally {
-      Blockly.Xml.SYNC_CLEAR_MAX_BLOCKS = oldMax;
+    var old = [];
+    var previous = null;
+    for (var i = 0; i < 20; i++) {
+      var block = ws.newBlock('deferred_test', 'old' + i);
+      block.initSvg();
+      block.render(false);
+      if (previous) previous.nextConnection.connect(block.previousConnection);
+      previous = block;
+      old.push({block: block, svg: block.getSvgRoot(), next: block.nextConnection});
     }
+    var clicked = old[10].block;
+    clicked.select();
+    Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred(Blockly.Xml.textToDom('<xml/>'), ws, {}, ctx);
+    assertNull('A block being cleared is no longer selected', Blockly.selected);
+    assertNull('Old scripts leave the page at once', old[0].svg.parentNode);
+    old.forEach(function(entry, index) {
+      assertNull(entry.block.workspace);
+      assertNull(entry.block.getParent());
+      assertEquals('One kept block does not hold on to its script', 0, entry.block.getChildren().length);
+      assertNull(entry.next.targetConnection);
+      assertNull(ws.getBlockById('old' + index));
+    });
+    flush();
+    assertNotNull(ws.getBlockById('near'));
+    ws.connectionDBList.forEach(function(db) {
+      db.connections_.forEach(function(connection) {
+        assertEquals('No connection of a cleared block remains', ws, connection.getSourceBlock().workspace);
+      });
+    });
   });
 }
 
-function test_asyncClearSurvivesABlockThatCannotBeDisposed() {
+function test_clearSurvivesABlockThatCannotBeDisposed() {
   deferredXmlTest(function(ws, ctx, view, flush) {
-    var oldMax = Blockly.Xml.SYNC_CLEAR_MAX_BLOCKS;
-    Blockly.Xml.SYNC_CLEAR_MAX_BLOCKS = 10;
-    try {
-      for (var i = 0; i < 20; i++) ws.newBlock('deferred_test', 'old' + i);
-      var broken = ws.getBlockById('old5');
-      var dispose = broken.dispose;
-      var throws = true;
-      broken.dispose = function() {
-        if (throws) {
-          throws = false;
-          throw Error('broken dispose');
-        }
-        return dispose.apply(this, arguments);
-      };
-      Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred(Blockly.Xml.textToDom('<xml/>'), ws, {}, ctx);
-      flush();
-      assertEquals('The canvas comes back', '', ws.getCanvas().style.visibility);
-      assertNotNull('and the next sprite loads', ws.getBlockById('near'));
-    } finally {
-      Blockly.Xml.SYNC_CLEAR_MAX_BLOCKS = oldMax;
-    }
+    for (var i = 0; i < 20; i++) ws.newBlock('deferred_test', 'old' + i);
+    ws.getBlockById('old5').dispose = function() {
+      throw Error('broken dispose');
+    };
+    Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred(Blockly.Xml.textToDom('<xml/>'), ws, {}, ctx);
+    flush();
+    assertNull(ws.getBlockById('old5'));
+    assertNotNull('The next sprite loads', ws.getBlockById('near'));
   });
 }
 
@@ -987,31 +976,6 @@ function test_fillingTheSlotDetachesTheBlockLeftOutOfIt() {
           return event.blockId == 'slot' && event.newParentId == 'near';
         })[0]));
     assertTrue('then the new block goes in', moved.indexOf('number') > 0);
-  });
-}
-
-function test_cancellingAnAsyncClearPutsUntouchedScriptsBack() {
-  deferredXmlTest(function(ws, ctx, view, flush) {
-    var oldMax = Blockly.Xml.SYNC_CLEAR_MAX_BLOCKS;
-    Blockly.Xml.SYNC_CLEAR_MAX_BLOCKS = 10;
-    try {
-      for (var i = 0; i < 20; i++) {
-        var block = ws.newBlock('deferred_test', 'old' + i);
-        block.initSvg();
-        block.render(false);
-      }
-      var handle = Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred(
-          Blockly.Xml.textToDom('<xml/>'), ws, {}, ctx);
-      handle.cancel();
-      for (var j = 0; j < 20; j++) {
-        assertEquals('old' + j + ' is back in the page', ws.getCanvas(),
-            ws.getBlockById('old' + j).getSvgRoot().parentNode);
-      }
-      assertEquals('', ws.getCanvas().style.visibility);
-      flush();
-    } finally {
-      Blockly.Xml.SYNC_CLEAR_MAX_BLOCKS = oldMax;
-    }
   });
 }
 

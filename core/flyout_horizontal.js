@@ -350,7 +350,6 @@ Blockly.HorizontalFlyout.prototype.layout_ = function(contents, gaps) {
       // using the block as a button is poor, since blocks have holes in them.
       var rect = Blockly.utils.createSvgElement('rect', {'fill-opacity': 0}, null);
       rect.tooltip = block;
-      Blockly.Tooltip.bindMouseEvents(rect);
       // Add the rectangles under the blocks, so that the blocks' tooltips work.
       var blockSvgRoot = block.getSvgRoot();
       var canvas = this.workspace_.getCanvas();

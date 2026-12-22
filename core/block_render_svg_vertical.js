@@ -676,11 +676,8 @@ Blockly.BlockSvg.prototype.render = function(opt_bubble, opt_deferConnections) {
     }
 
     if (opt_bubble !== false) {
-      // Parent rendering also tightens this block's connection and reflows
-      // insertion previews. Do not skip previous statements in the stack.
-      var parentBlock = this.getParent();
-      if (parentBlock) {
-        parentBlock.render(true);
+      if (this.getParent()) {
+        this.renderAncestors_();
       } else {
         // Top-most block.  Fire an event to allow scrollbars to resize.
         Blockly.resizeSvgContents(this.workspace);
@@ -691,6 +688,27 @@ Blockly.BlockSvg.prototype.render = function(opt_bubble, opt_deferConnections) {
   }
 
   this.updateIntersectionObserver();
+};
+
+/**
+ * @private
+ */
+Blockly.BlockSvg.prototype.renderAncestors_ = function() {
+  var parent = this.getParent();
+  if (!parent.rendered || parent.getNextBlock() != this || !parent.getParent()) {
+    parent.render(true);
+    return;
+  }
+  parent.render(false);
+  var ancestor = parent;
+  while (ancestor.getParent()) {
+    var child = ancestor;
+    ancestor = child.getParent();
+    if (!ancestor.rendered || ancestor.getNextBlock() != child) {
+      break;
+    }
+  }
+  ancestor.render(true);
 };
 
 /**

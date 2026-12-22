@@ -259,6 +259,7 @@ Blockly.createDom_ = function(container, options) {
   options.disabledPatternId = disabledPattern.id;
 
   options.gridPattern = Blockly.Grid.createDom(rnd, options.gridOptions, defs);
+  Blockly.Tooltip.bindContainer(container);
   return svg;
 };
 

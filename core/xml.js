@@ -534,15 +534,6 @@ Blockly.Xml.VIRTUAL_CACHE_BLOCKS = 20000;
 Blockly.Xml.VIRTUAL_SWEEP_INTERVAL_MS = 2000;
 
 /**
- * A workspace with at most this many rendered blocks is cleared in one go.
- * A synchronous clear costs roughly 10-15 microseconds a block, so this is
- * about 40 ms at worst, which is less than the frame-by-frame clear spends
- * waiting on frames for even a small sprite. Bigger workspaces still clear
- * across frames so the page keeps responding.
- */
-Blockly.Xml.SYNC_CLEAR_MAX_BLOCKS = 3000;
-
-/**
  * How long the first loader frame may spend on scripts that are actually on
  * screen. Rendering them before the first paint means switching sprites shows
  * real scripts straight away instead of placeholders filling in over several
@@ -604,14 +595,6 @@ Blockly.Xml.now_ = function() {
 Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred = function(xml, workspace,
     opt_callbacks, opt_descs) {
   Blockly.Xml.perfMark_('switch-start');
-  var existing = Object.keys(workspace.blockDB_ || {}).length;
-  if (existing > Blockly.Xml.SYNC_CLEAR_MAX_BLOCKS && workspace.rendered) {
-    return Blockly.Xml.clearWorkspaceInFrames_(workspace, function() {
-      return Blockly.Xml.domToWorkspaceDeferred(xml, workspace, opt_callbacks, opt_descs);
-    }, opt_callbacks);
-  }
-  // Small enough to clear right now. Waiting a frame or two to clear in
-  // slices costs more wall time than the clear itself.
   workspace.setResizesEnabled(false);
   workspace.setToolboxRefreshEnabled(false);
   Blockly.Events.disable();
@@ -625,121 +608,6 @@ Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred = function(xml, workspace,
     workspace.setResizesEnabled(true);
     workspace.setToolboxRefreshEnabled(true);
   }
-};
-
-/**
- * Clear old scripts without a recursive, frame-blocking workspace disposal.
- * @param {!Blockly.WorkspaceSvg} workspace The workspace.
- * @param {function():!Object} load Starts loading the new scripts and returns
- *     the loader's handle.
- * @param {Object=} callbacks Optional {onProgress}.
- * @return {!Object} Handle with a cancel() method.
- * @private
- */
-Blockly.Xml.clearWorkspaceInFrames_ = function(workspace, load, callbacks) {
-  workspace.cancelDeferredRender();
-  workspace.cancelCurrentGesture();
-  if (Blockly.WidgetDiv) Blockly.WidgetDiv.hide(true);
-  if (Blockly.DropDownDiv) Blockly.DropDownDiv.hideWithoutAnimation();
-  var cancelled = false;
-  var loader = null;
-  var roots = workspace.getTopBlocks(false).slice();
-  var disposer = null;
-  var total = workspace.getAllBlocks().length;
-  var completed = 0;
-  // Make the old target unavailable for pointer interaction immediately.
-  var canvas = workspace.getCanvas();
-  var visibility = canvas.style.visibility;
-  canvas.style.visibility = 'hidden';
-  if (workspace.intersectionObserver) workspace.intersectionObserver.unobserveAll();
-  // Take every old script out of the document at once. Removing blocks one at
-  // a time from a live canvas makes the browser restyle and lay out the whole
-  // workspace every frame, which stretched clearing a big sprite to a minute.
-  // Detached, the rest of the disposal is plain JavaScript.
-  for (var i = 0; i < roots.length; i++) {
-    var svg = roots[i].getSvgRoot && roots[i].getSvgRoot();
-    if (svg && svg.parentNode) svg.parentNode.removeChild(svg);
-  }
-  // Dispose old blocks until the deadline. Returns true once all are gone.
-  var disposeUntil = function(deadline) {
-    do {
-      if (!disposer) {
-        var root = roots.pop();
-        if (!root) return true;
-        if (!root.workspace) continue;
-        disposer = Blockly.Xml.createBlockDisposer_(root);
-      }
-      try {
-        if (disposer.step()) disposer = null;
-      } catch (e) {
-        // One block that cannot be disposed must not strand the sprite being
-        // switched to. workspace.clear() gets another go at it.
-        console.warn('Could not dispose a block while clearing.', e);
-        disposer = null;
-      }
-      completed++;
-    } while (performance.now() < deadline);
-    return !disposer && !roots.length;
-  };
-  var handle = {cancel: function() {
-    if (cancelled) return;
-    cancelled = true;
-    if (!loader) {
-      // Finish the script being disposed and put the untouched ones back, so
-      // nothing is left out of the document. Whatever replaces this load
-      // clears them again; disposing them all here would stall the click
-      // that cancelled it.
-      while (disposer) {
-        try {
-          if (disposer.step()) disposer = null;
-        } catch (e) {
-          console.warn('Could not dispose a block while clearing.', e);
-          disposer = null;
-        }
-      }
-      for (var r = 0; r < roots.length; r++) {
-        var rootSvg = roots[r].workspace && roots[r].getSvgRoot();
-        if (rootSvg && !rootSvg.parentNode) canvas.appendChild(rootSvg);
-      }
-    }
-    canvas.style.visibility = visibility;
-    if (loader) loader.cancel();
-  }};
-  workspace.deferredRenderHandle_ = handle;
-  var frame = function() {
-    if (cancelled) return;
-    if (!disposeUntil(performance.now() + Blockly.Xml.DEFERRED_RENDER_BUDGET_MS)) {
-      if (callbacks && callbacks.onProgress) {
-        callbacks.onProgress({phase: 'clearing', completed: completed, total: total});
-      }
-      requestAnimationFrame(frame);
-      return;
-    }
-    // Reset variables, comments and frames after their blocks have gone.
-    workspace.deferredRenderHandle_ = null;
-    Blockly.Events.disable();
-    try {
-      try {
-        workspace.clear();
-      } catch (e) {
-        console.warn('Could not finish clearing the workspace.', e);
-      }
-      Blockly.Xml.perfMark_('clear-done');
-      Blockly.Xml.perfMeasure_('clear', 'switch-start', 'clear-done');
-      canvas.style.visibility = visibility;
-      loader = load();
-    } catch (e) {
-      console.warn('Could not load the workspace.', e);
-      if (callbacks && callbacks.onProgress) {
-        callbacks.onProgress({phase: 'error', completed: 0, total: 0, failures: 1});
-      }
-    } finally {
-      canvas.style.visibility = visibility;
-      Blockly.Events.enable();
-    }
-  };
-  requestAnimationFrame(frame);
-  return handle;
 };
 
 Blockly.Xml.domToWorkspaceDeferred = function(xml, workspace, opt_callbacks,
