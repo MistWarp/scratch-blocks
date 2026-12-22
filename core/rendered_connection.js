@@ -113,6 +113,9 @@ Blockly.RenderedConnection.prototype.bumpAwayFrom_ = function(staticConnection) 
  * @param {number} y New absolute y coordinate, in workspace coordinates.
  */
 Blockly.RenderedConnection.prototype.moveTo = function(x, y) {
+  if (this.inDB_ && !this.hidden_ && this.x_ === x && this.y_ === y) {
+    return;
+  }
   // Remove it from its old location in the database (if already present)
   if (this.inDB_) {
     this.db_.removeConnection_(this);

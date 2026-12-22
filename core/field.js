@@ -31,6 +31,7 @@ goog.provide('Blockly.Field');
 goog.require('Blockly.Events.BlockChange');
 goog.require('Blockly.Gesture');
 
+goog.require('goog.array');
 goog.require('goog.asserts');
 goog.require('goog.dom');
 goog.require('goog.math.Size');
@@ -259,8 +260,14 @@ Blockly.Field.prototype.init = function() {
   // Force a render.
   this.render_();
   this.size_.width = 0;
-  this.mouseDownWrapper_ = Blockly.bindEventWithChecks_(
-      this.getClickTarget_(), 'mousedown', this, this.onMouseDown_);
+  var clickTarget = this.getClickTarget_();
+  if (this.sourceBlock_.workspace.isFlyout) {
+    this.mouseDownWrapper_ = Blockly.bindEventWithChecks_(
+        clickTarget, 'mousedown', this, this.onMouseDown_);
+  } else {
+    clickTarget.mouseDownFields_ = (clickTarget.mouseDownFields_ || []).concat(this);
+    this.mouseDownTarget_ = clickTarget;
+  }
 };
 
 /**
@@ -277,6 +284,10 @@ Blockly.Field.prototype.dispose = function() {
   if (this.mouseDownWrapper_) {
     Blockly.unbindEvent_(this.mouseDownWrapper_);
     this.mouseDownWrapper_ = null;
+  }
+  if (this.mouseDownTarget_) {
+    goog.array.remove(this.mouseDownTarget_.mouseDownFields_, this);
+    this.mouseDownTarget_ = null;
   }
   this.sourceBlock_ = null;
   goog.dom.removeNode(this.fieldGroup_);

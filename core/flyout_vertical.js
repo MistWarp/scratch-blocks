@@ -583,7 +583,6 @@ Blockly.VerticalFlyout.prototype.createRect_ = function(block, x, y,
         'width': blockHW.width
       }, null);
   rect.tooltip = block;
-  Blockly.Tooltip.bindMouseEvents(rect);
   // Add the rectangles under the blocks, so that the blocks' tooltips work.
   var blockSvgRoot = block.getSvgRoot();
   var canvas = this.workspace_.getCanvas();

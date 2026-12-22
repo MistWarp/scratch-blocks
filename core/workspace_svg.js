@@ -474,6 +474,8 @@ Blockly.WorkspaceSvg.prototype.createDom = function(opt_backgroundClass) {
   }
 
   if (!this.isFlyout) {
+    Blockly.bindEventWithChecks_(this.svgBlockCanvas_, 'mousedown', this,
+        this.onBlockCanvasMouseDown_);
     Blockly.bindEventWithChecks_(this.svgGroup_, 'mousedown', this,
         this.onMouseDown_);
     if (this.options.zoomOptions && this.options.zoomOptions.wheel) {
@@ -1466,6 +1468,24 @@ Blockly.WorkspaceSvg.prototype.isInsideBlocksArea = function(e) {
     return true;
   }
   return false;
+};
+
+/**
+ * @param {!Event} e Mouse down event.
+ * @private
+ */
+Blockly.WorkspaceSvg.prototype.onBlockCanvasMouseDown_ = function(e) {
+  var foundBlock = false;
+  for (var node = e.target; node && node != this.svgBlockCanvas_; node = node.parentNode) {
+    var fields = node.mouseDownFields_;
+    for (var i = 0; fields && i < fields.length; i++) {
+      fields[i].onMouseDown_(e);
+    }
+    if (!foundBlock && node.mouseDownBlock_) {
+      foundBlock = true;
+      node.mouseDownBlock_.onMouseDown_(e);
+    }
+  }
 };
 
 /**
@@ -2511,6 +2531,50 @@ Blockly.WorkspaceSvg.prototype.setToolboxRefreshEnabled = function(enabled) {
 
 
 /**
+ * @private
+ */
+Blockly.WorkspaceSvg.prototype.forgetBlocks_ = function() {
+  if (Blockly.selected && Blockly.selected.workspace == this) {
+    Blockly.selected.unselect();
+    this.cancelCurrentGesture();
+  }
+  if (Blockly.ContextMenu.currentBlock && Blockly.ContextMenu.currentBlock.workspace == this) {
+    Blockly.ContextMenu.hide();
+  }
+  for (var id in this.blockDB_) {
+    var block = this.blockDB_[id];
+    var parent = block.parentBlock_;
+    var connections = block.getConnections_(true);
+    for (var i = 0; i < connections.length; i++) {
+      connections[i].targetConnection = null;
+    }
+    block.childBlocks_.length = 0;
+    if (!parent) {
+      continue;
+    }
+    block.parentBlock_ = null;
+    var icons = block.getIcons();
+    for (var j = 0; j < icons.length; j++) {
+      icons[j].dispose();
+    }
+    if (block.onchangeWrapper_) {
+      this.removeChangeListener(block.onchangeWrapper_);
+    }
+    for (var k = 0; k < connections.length; k++) {
+      connections[k].inDB_ = false;
+      connections[k].db_ = null;
+      connections[k].dbOpposite_ = null;
+    }
+    block.inputList.length = 0;
+    block.rendered = false;
+    block.workspace = null;
+    block.svgGroup_ = null;
+    block.svgPath_ = null;
+    delete this.blockDB_[id];
+  }
+};
+
+/**
  * Dispose of all blocks in workspace, with an optimization to prevent resizes.
  */
 Blockly.WorkspaceSvg.prototype.clear = function() {
@@ -2537,6 +2601,9 @@ Blockly.WorkspaceSvg.prototype.clear = function() {
     goog.dom.removeChildren(canvas);
   }
   try {
+    if (!Blockly.Events.isEnabled()) {
+      this.forgetBlocks_();
+    }
     Blockly.WorkspaceSvg.superClass_.clear.call(this);
   } finally {
     if (dbList) {

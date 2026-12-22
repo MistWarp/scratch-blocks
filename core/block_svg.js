@@ -80,7 +80,6 @@ Blockly.BlockSvg = function(workspace, prototypeName, opt_id) {
    */
   this.useDragSurface_ = Blockly.utils.is3dSupported() && !!workspace.blockDragSurface_;
 
-  Blockly.Tooltip.bindMouseEvents(this.svgPath_);
   Blockly.BlockSvg.superClass_.constructor.call(this,
       workspace, prototypeName, opt_id);
 
@@ -150,6 +149,9 @@ Blockly.BlockSvg.INLINE = -1;
  */
 Blockly.BlockSvg.prototype.initSvg = function() {
   goog.asserts.assert(this.workspace.rendered, 'Workspace is headless.');
+  if (this.workspace.intersectionObserver) {
+    this.workspace.intersectionObserver.reopenBranch(this);
+  }
   if (!this.isInsertionMarker()) { // Insertion markers not allowed to have inputs or icons
     // Input shapes are empty holes drawn when a value input is not connected.
     for (var i = 0, input; input = this.inputList[i]; i++) {
@@ -164,8 +166,12 @@ Blockly.BlockSvg.prototype.initSvg = function() {
   this.updateColour();
   this.updateMovable();
   if (!this.workspace.options.readOnly && !this.eventsInit_) {
-    Blockly.bindEventWithChecks_(
-        this.getSvgRoot(), 'mousedown', this, this.onMouseDown_);
+    if (this.workspace.isFlyout) {
+      Blockly.bindEventWithChecks_(
+          this.getSvgRoot(), 'mousedown', this, this.onMouseDown_);
+    } else {
+      this.getSvgRoot().mouseDownBlock_ = this;
+    }
   }
   this.eventsInit_ = true;
 
@@ -281,7 +287,23 @@ Blockly.BlockSvg.prototype.getIcons = function() {
 
 Blockly.BlockSvg.prototype.intersects_ = true;
 
+/**
+ * Show or hide a script. Showing one draws all of it until the next check.
+ * @param {boolean} intersects Whether to show it.
+ */
 Blockly.BlockSvg.prototype.setIntersects = function(intersects) {
+  if (intersects && (this.culledOwn_ || this.culledBranch_) &&
+      this.workspace.intersectionObserver) {
+    this.workspace.intersectionObserver.uncull(this);
+  }
+  this.setShown_(intersects);
+};
+
+/**
+ * @param {boolean} intersects Whether to show this block's group.
+ * @private
+ */
+Blockly.BlockSvg.prototype.setShown_ = function(intersects) {
   if (intersects === this.intersects_) {
     return;
   }
@@ -308,7 +330,7 @@ Blockly.BlockSvg.prototype.updateIntersectionObserver = function() {
     if (this.getParent()) {
       this.workspace.intersectionObserver.unobserve(this);
       if (!this.intersects_) {
-        this.setIntersects(true);
+        this.setShown_(true);
       }
     } else {
       // Observing also marks the block for a fresh hit test: its size is only
@@ -346,8 +368,8 @@ Blockly.BlockSvg.prototype.setParent = function(newParent) {
     return;
   }
 
-  if (!newParent && this.workspace.intersectionObserver) {
-    this.workspace.intersectionObserver.uncull(this);
+  if (newParent && !this.culledBranch_ && this.workspace.intersectionObserver) {
+    this.workspace.intersectionObserver.reopenBranch(newParent);
   }
   this.updateIntersectionObserver();
 
@@ -480,10 +502,23 @@ Blockly.BlockSvg.prototype.moveToDragSurface_ = function() {
   // to keep the position in sync as it move on/off the surface.
   // This is in workspace coordinates.
   var xy = this.getRelativeToSurfaceXY();
+  this.setDragXY_(xy);
   this.clearTransformAttributes_();
   this.workspace.blockDragSurface_.translateSurface(xy.x, xy.y);
   // Execute the move on the top-level SVG component
   this.workspace.blockDragSurface_.setBlocksAndShow(this.getSvgRoot());
+};
+
+/**
+ * @param {!goog.math.Coordinate} xy Position in workspace units.
+ * @private
+ */
+Blockly.BlockSvg.prototype.setDragXY_ = function(xy) {
+  this.dragXY_ = xy;
+  if (this.workspace.intersectionObserver) {
+    this.workspace.intersectionObserver.markDirty(this);
+    this.workspace.intersectionObserver.queueIntersectionCheck();
+  }
 };
 
 /**
@@ -495,6 +530,7 @@ Blockly.BlockSvg.prototype.moveToDragSurface_ = function() {
  * @private
  */
 Blockly.BlockSvg.prototype.moveOffDragSurface_ = function(newXY) {
+  this.dragXY_ = null;
   if (!this.useDragSurface_) {
     return;
   }
@@ -512,6 +548,7 @@ Blockly.BlockSvg.prototype.moveOffDragSurface_ = function(newXY) {
  * @package
  */
 Blockly.BlockSvg.prototype.moveDuringDrag = function(newLoc) {
+  this.setDragXY_(newLoc);
   if (this.useDragSurface_) {
     this.workspace.blockDragSurface_.translateSurface(newLoc.x, newLoc.y);
   } else {
@@ -778,23 +815,28 @@ Blockly.BlockSvg.prototype.showContextMenu_ = function(e) {
  * @private
  */
 Blockly.BlockSvg.prototype.moveConnections_ = function(dx, dy) {
-  if (!this.rendered) {
-    // Rendering is required to lay out the blocks.
-    // This is probably an invisible block attached to a collapsed block.
+  if (!dx && !dy) {
     return;
   }
-  var myConnections = this.getConnections_(false);
-  for (var i = 0; i < myConnections.length; i++) {
-    myConnections[i].moveBy(dx, dy);
+  var connections = [];
+  var icons = [];
+  var stack = [this];
+  while (stack.length) {
+    var block = stack.pop();
+    if (!block.rendered) {
+      // Rendering is required to lay out the blocks.
+      // This is probably an invisible block attached to a collapsed block.
+      continue;
+    }
+    Array.prototype.push.apply(connections, block.getConnections_(false));
+    Array.prototype.push.apply(icons, block.getIcons());
+    for (var i = block.childBlocks_.length - 1; i >= 0; i--) {
+      stack.push(block.childBlocks_[i]);
+    }
   }
-  var icons = this.getIcons();
-  for (i = 0; i < icons.length; i++) {
-    icons[i].computeIconLocation();
-  }
-
-  // Recurse through all blocks attached under this one.
-  for (i = 0; i < this.childBlocks_.length; i++) {
-    this.childBlocks_[i].moveConnections_(dx, dy);
+  Blockly.ConnectionDB.moveConnections(connections, dx, dy);
+  for (var j = 0; j < icons.length; j++) {
+    icons[j].computeIconLocation();
   }
 };
 
@@ -1163,8 +1205,7 @@ Blockly.BlockSvg.prototype.setColour = function(colour, colourSecondary,
 Blockly.BlockSvg.prototype.bringToFront = function() {
   var block = this;
   do {
-    var root = block.getSvgRoot();
-    root.parentNode.appendChild(root);
+    Blockly.utils.moveToEnd(block.getSvgRoot());
     block = block.getParent();
   } while (block);
 };

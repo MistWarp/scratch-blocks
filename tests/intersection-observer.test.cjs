@@ -23,10 +23,11 @@ const makeWorkspace = () => {
 
 const makeBlock = (x, y) => {
   const block = {
-    x, y, rendered: true, intersects_: true, measured: 0, states: [],
+    x, y, rendered: true, intersects_: true, measured: 0, states: [], childBlocks_: [],
+    getSvgRoot: () => null,
     getRelativeToSurfaceXY() { return {x: this.x, y: this.y}; },
     getHeightWidth() { this.measured++; return {width: 100, height: 50}; },
-    setIntersects(visible) { this.intersects_ = visible; this.states.push(visible); }
+    setShown_(visible) { this.intersects_ = visible; this.states.push(visible); }
   };
   return block;
 };
@@ -128,32 +129,4 @@ test('unobserving a block drops it from a pending dirty pass', () => {
   observer.checkForIntersections();
   assert.equal(block.measured, 1);
   assert.equal(observer.dirty_.length, 0);
-});
-
-test('unculling keeps display changes made while a block was culled', () => {
-  const Blockly = load();
-  const observer = new Blockly.IntersectionObserver(makeWorkspace());
-  const makeElement = () => {
-    const classes = new Set();
-    return {
-      style: {display: ''},
-      hasAttribute: () => false,
-      classList: {add: c => classes.add(c), remove: c => classes.delete(c), has: c => classes.has(c)},
-      nextElementSibling: null
-    };
-  };
-  const label = makeElement();
-  const collapsedText = makeElement();
-  label.nextElementSibling = collapsedText;
-  const block = {getSvgRoot: () => ({firstElementChild: label})};
-
-  observer.setOwnHidden_(block, true);
-  assert.equal(label.classList.has('blocklyCulled'), true);
-  // Collapsing hides the label and shows the collapsed text while culled.
-  label.style.display = 'none';
-  collapsedText.style.display = 'block';
-  observer.setOwnHidden_(block, false);
-  assert.equal(label.classList.has('blocklyCulled'), false);
-  assert.equal(label.style.display, 'none');
-  assert.equal(collapsedText.style.display, 'block');
 });

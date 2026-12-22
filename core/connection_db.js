@@ -148,6 +148,78 @@ Blockly.ConnectionDB.prototype.removeConnection_ = function(connection) {
 };
 
 /**
+ * @private
+ */
+Blockly.ConnectionDB.BULK_MOVE_ = 32;
+
+/**
+ * @param {!Array.<!Blockly.RenderedConnection>} connections The connections.
+ * @param {number} dx Change to x coordinate, in workspace units.
+ * @param {number} dy Change to y coordinate, in workspace units.
+ * @package
+ */
+Blockly.ConnectionDB.moveConnections = function(connections, dx, dy) {
+  if (connections.length < Blockly.ConnectionDB.BULK_MOVE_) {
+    for (var i = 0; i < connections.length; i++) {
+      connections[i].moveBy(dx, dy);
+    }
+    return;
+  }
+  var dbs = [];
+  var moved = [];
+  for (var j = 0; j < connections.length; j++) {
+    var connection = connections[j];
+    connection.x_ += dx;
+    connection.y_ += dy;
+    if (connection.inDB_ || (!connection.hidden_ && !connection.getSourceBlock().isInFlyout)) {
+      var index = dbs.indexOf(connection.db_);
+      if (index == -1) {
+        index = dbs.length;
+        dbs.push(connection.db_);
+        moved.push([]);
+      }
+      connection.inDB_ = false;
+      moved[index].push(connection);
+    }
+  }
+  for (var k = 0; k < dbs.length; k++) {
+    dbs[k].reinsert_(moved[k]);
+  }
+};
+
+/**
+ * @param {!Array.<!Blockly.Connection>} moved Connections marked as not in the
+ *     database, though they may still be listed at their old position.
+ * @private
+ */
+Blockly.ConnectionDB.prototype.reinsert_ = function(moved) {
+  var added = moved.filter(function(connection) {
+    return !connection.hidden_;
+  }).sort(function(a, b) {
+    return a.y_ - b.y_;
+  });
+  var merged = [];
+  var next = 0;
+  for (var i = 0; i < this.connections_.length; i++) {
+    var connection = this.connections_[i];
+    if (!connection.inDB_) {
+      continue;
+    }
+    while (next < added.length && added[next].y_ < connection.y_) {
+      merged.push(added[next++]);
+    }
+    merged.push(connection);
+  }
+  while (next < added.length) {
+    merged.push(added[next++]);
+  }
+  for (var j = 0; j < added.length; j++) {
+    added[j].inDB_ = true;
+  }
+  this.connections_ = merged;
+};
+
+/**
  * Find all nearby connections to the given connection.
  * Type checking does not apply, since this function is used for bumping.
  * @param {!Blockly.Connection} connection The connection whose neighbours
