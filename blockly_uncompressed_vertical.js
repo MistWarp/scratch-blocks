@@ -115,6 +115,7 @@ goog.addDependency("../../../" + dir + "/core/scratch_blocks_utils.js", ['Blockl
 goog.addDependency("../../../" + dir + "/core/scratch_bubble.js", ['Blockly.ScratchBubble'], ['Blockly.Touch', 'Blockly.Workspace', 'goog.dom', 'goog.math', 'goog.math.Coordinate', 'goog.userAgent']);
 goog.addDependency("../../../" + dir + "/core/scratch_events.js", ['Blockly.Events.DragBlockOutside', 'Blockly.Events.DragFrameOutside', 'Blockly.Events.EndBlockDrag', 'Blockly.Events.EndFrameDrag'], ['Blockly.Events', 'Blockly.Events.BlockBase', 'Blockly.Events.FrameBase', 'goog.array', 'goog.math.Coordinate']);
 goog.addDependency("../../../" + dir + "/core/scratch_msgs.js", ['Blockly.ScratchMsgs'], ['Blockly.Msg']);
+goog.addDependency("../../../" + dir + "/core/script_measurer.js", ['Blockly.ScriptMeasurer'], ['Blockly.utils', 'goog.array', 'goog.dom']);
 goog.addDependency("../../../" + dir + "/core/scrollbar.js", ['Blockly.Scrollbar', 'Blockly.ScrollbarPair'], ['goog.dom', 'goog.events']);
 goog.addDependency("../../../" + dir + "/core/toolbox.js", ['Blockly.Toolbox'], ['Blockly.Events.Ui', 'Blockly.HorizontalFlyout', 'Blockly.Touch', 'Blockly.VerticalFlyout', 'goog.dom', 'goog.dom.TagName', 'goog.events', 'goog.events.BrowserFeature', 'goog.html.SafeHtml', 'goog.html.SafeStyle', 'goog.math.Rect', 'goog.style', 'goog.ui.tree.TreeControl', 'goog.ui.tree.TreeNode', 'goog.string']);
 goog.addDependency("../../../" + dir + "/core/tooltip.js", ['Blockly.Tooltip'], ['goog.dom', 'goog.dom.TagName']);
@@ -137,7 +138,7 @@ goog.addDependency("../../../" + dir + "/core/workspace_comment_svg.js", ['Block
 goog.addDependency("../../../" + dir + "/core/workspace_drag_surface_svg.js", ['Blockly.WorkspaceDragSurfaceSvg'], ['Blockly.utils', 'goog.asserts', 'goog.math.Coordinate']);
 goog.addDependency("../../../" + dir + "/core/workspace_dragger.js", ['Blockly.WorkspaceDragger'], ['goog.math.Coordinate', 'goog.asserts']);
 goog.addDependency("../../../" + dir + "/core/workspace_svg.js", ['Blockly.WorkspaceSvg'], ['Blockly.Colours', 'Blockly.ConnectionDB', 'Blockly.constants', 'Blockly.DataCategory', 'Blockly.DropDownDiv', 'Blockly.Frame', 'Blockly.Events.BlockCreate', 'Blockly.Gesture', 'Blockly.Grid', 'Blockly.Options', 'Blockly.scratchBlocksUtils', 'Blockly.ScrollbarPair', 'Blockly.Touch', 'Blockly.Trashcan', 'Blockly.Workspace', 'Blockly.WorkspaceAudio', 'Blockly.WorkspaceComment', 'Blockly.WorkspaceCommentSvg', 'Blockly.WorkspaceCommentSvg.render', 'Blockly.WorkspaceDragSurfaceSvg', 'Blockly.Xml', 'Blockly.ZoomControls', 'Blockly.IntersectionObserver', 'goog.array', 'goog.dom', 'goog.math.Coordinate', 'goog.userAgent', 'goog.math.Rect']);
-goog.addDependency("../../../" + dir + "/core/xml.js", ['Blockly.Xml'], ['Blockly.Events.BlockCreate', 'Blockly.Frame', 'Blockly.Events.VarCreate', 'Blockly.utils', 'goog.asserts', 'goog.dom']);
+goog.addDependency("../../../" + dir + "/core/xml.js", ['Blockly.Xml'], ['Blockly.Events.BlockCreate', 'Blockly.Frame', 'Blockly.Events.VarCreate', 'Blockly.ScriptMeasurer', 'Blockly.utils', 'goog.asserts', 'goog.dom']);
 goog.addDependency("../../../" + dir + "/core/zoom_controls.js", ['Blockly.ZoomControls'], ['Blockly.Touch', 'goog.dom']);
 goog.addDependency("../../third_party/closure/goog/base.js", [], []);
 goog.addDependency("../../third_party/closure/goog/deps.js", [], []);
@@ -1177,6 +1178,7 @@ goog.require('Blockly.RenderedConnection');
 goog.require('Blockly.ScratchBlockComment');
 goog.require('Blockly.ScratchBubble');
 goog.require('Blockly.ScratchMsgs');
+goog.require('Blockly.ScriptMeasurer');
 goog.require('Blockly.Scrollbar');
 goog.require('Blockly.ScrollbarPair');
 goog.require('Blockly.Toolbox');

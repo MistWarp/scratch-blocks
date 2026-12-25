@@ -54,6 +54,9 @@ Blockly.FlyoutDragger = function(flyout) {
    */
   this.scrollbar_ = flyout.scrollbar_;
 
+  /** @private {!Object} */
+  this.startDragMetrics_ = flyout.getWorkspace().getMetrics();
+
   /**
    * Whether the flyout scrolls horizontally.  If false, the flyout scrolls
    * vertically.
@@ -63,6 +66,19 @@ Blockly.FlyoutDragger = function(flyout) {
   this.horizontalLayout_ = flyout.horizontalLayout_;
 };
 goog.inherits(Blockly.FlyoutDragger, Blockly.WorkspaceDragger);
+
+/** @override */
+Blockly.FlyoutDragger.prototype.drag = function(currentDragDeltaXY) {
+  var metrics = this.startDragMetrics_;
+  var newXY = goog.math.Coordinate.sum(this.startScrollXY_, currentDragDeltaXY);
+  var x = Math.min(newXY.x, -metrics.contentLeft);
+  var y = Math.min(newXY.y, -metrics.contentTop);
+  x = Math.max(x, metrics.viewWidth - metrics.contentLeft -
+      metrics.contentWidth);
+  y = Math.max(y, metrics.viewHeight - metrics.contentTop -
+      metrics.contentHeight);
+  this.updateScroll_(-x - metrics.contentLeft, -y - metrics.contentTop);
+};
 
 /**
  * Move the appropriate scrollbar to drag the flyout.

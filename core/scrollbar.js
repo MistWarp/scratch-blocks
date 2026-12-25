@@ -81,12 +81,30 @@ Blockly.ScrollbarPair.prototype.dispose = function() {
 };
 
 /**
- * Recalculate both of the scrollbars' locations and lengths.
- * Also reposition the corner rectangle.
+ * Recalculate both of the scrollbars' locations and lengths, and move the view
+ * back inside the content if it is outside.
  */
 Blockly.ScrollbarPair.prototype.resize = function() {
+  var metrics = this.workspace_.getMetrics();
+  if (!metrics) {
+    // Host element is likely not visible.
+    return;
+  }
+  var x = Math.max(metrics.contentLeft, Math.min(metrics.viewLeft,
+      metrics.contentLeft + metrics.contentWidth - metrics.viewWidth));
+  var y = Math.max(metrics.contentTop, Math.min(metrics.viewTop,
+      metrics.contentTop + metrics.contentHeight - metrics.viewHeight));
+  this.workspace_.scrollToExact_(-x, -y, metrics);
+};
+
+/**
+ * Recalculate both of the scrollbars' locations and lengths without scrolling.
+ * Also reposition the corner rectangle.
+ * @param {Object=} opt_metrics Metrics to use instead of the current ones.
+ */
+Blockly.ScrollbarPair.prototype.update = function(opt_metrics) {
   // Look up the host metrics once, and use for both scrollbars.
-  var hostMetrics = this.workspace_.getMetrics();
+  var hostMetrics = opt_metrics || this.workspace_.getMetrics();
   if (!hostMetrics) {
     // Host element is likely not visible.
     return;
@@ -119,10 +137,10 @@ Blockly.ScrollbarPair.prototype.resize = function() {
     }
   }
   if (resizeH) {
-    this.hScroll.resize(hostMetrics);
+    this.hScroll.updateMetrics(hostMetrics);
   }
   if (resizeV) {
-    this.vScroll.resize(hostMetrics);
+    this.vScroll.updateMetrics(hostMetrics);
   }
 
   // Reposition the corner square.
@@ -148,41 +166,9 @@ Blockly.ScrollbarPair.prototype.resize = function() {
  * @param {number} y Vertical scroll value.
  */
 Blockly.ScrollbarPair.prototype.set = function(x, y) {
-  // This function is equivalent to:
-  //   this.hScroll.set(x);
-  //   this.vScroll.set(y);
-  // However, that calls setMetrics twice which causes a chain of
-  // getAttribute->setAttribute->getAttribute resulting in an extra layout pass.
-  // Combining them speeds up rendering.
-  var xyRatio = {};
-
-  var hHandlePosition = x * this.hScroll.ratio_;
-  var vHandlePosition = y * this.vScroll.ratio_;
-
-  var hBarLength = this.hScroll.scrollViewSize_;
-  var vBarLength = this.vScroll.scrollViewSize_;
-
-  xyRatio.x = this.getRatio_(hHandlePosition, hBarLength);
-  xyRatio.y = this.getRatio_(vHandlePosition, vBarLength);
-  this.workspace_.setMetrics(xyRatio);
-
-  this.hScroll.setHandlePosition(hHandlePosition);
-  this.vScroll.setHandlePosition(vHandlePosition);
-};
-
-/**
- * Helper to calculate the ratio of handle position to scrollbar view size.
- * @param {number} handlePosition The value of the handle.
- * @param {number} viewSize The total size of the scrollbar's view.
- * @return {number} Ratio.
- * @private
- */
-Blockly.ScrollbarPair.prototype.getRatio_ = function(handlePosition, viewSize) {
-  var ratio = handlePosition / viewSize;
-  if (isNaN(ratio)) {
-    return 0;
-  }
-  return ratio;
+  var metrics = this.workspace_.getMetrics();
+  this.workspace_.scrollToExact_(-x - metrics.contentLeft,
+      -y - metrics.contentTop, metrics);
 };
 
 // --------------------------------------------------------------------
@@ -426,13 +412,24 @@ Blockly.Scrollbar.prototype.resize = function(opt_metrics) {
     }
   }
 
+  if (this.updateMetrics(hostMetrics)) {
+    // Resizing may have caused some scrolling.
+    this.onScroll_();
+  }
+};
+
+/**
+ * @param {!Object} hostMetrics Workspace metrics.
+ * @return {boolean} Whether anything changed.
+ */
+Blockly.Scrollbar.prototype.updateMetrics = function(hostMetrics) {
   // If the origin has changed (e.g. the toolbox is moving from start to end)
   // we want to continue with the resize even if workspace metrics haven't.
   if (this.originHasChanged_) {
     this.originHasChanged_ = false;
   } else if (Blockly.Scrollbar.metricsAreEquivalent_(hostMetrics,
       this.oldHostMetrics_)) {
-    return;
+    return false;
   }
   this.oldHostMetrics_ = hostMetrics;
 
@@ -453,8 +450,7 @@ Blockly.Scrollbar.prototype.resize = function(opt_metrics) {
   } else {
     this.resizeVertical_(hostMetrics);
   }
-  // Resizing may have caused some scrolling.
-  this.onScroll_();
+  return true;
 };
 
 /**
