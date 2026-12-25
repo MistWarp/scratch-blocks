@@ -522,6 +522,7 @@ Blockly.Flyout.prototype.show = function(xmlList) {
         // Otherwise, convert the XML block to a BlockSVG.
         if (!curBlock) {
           curBlock = Blockly.Xml.domToBlock(xml, this.workspace_);
+          this.markVariableAnnounced_(curBlock);
         }
 
         if (curBlock.disabled) {
@@ -612,12 +613,27 @@ Blockly.Flyout.prototype.getReusableVariableField_ = function(block) {
   var old = field.getVariable();
   var current = this.targetWorkspace_ &&
       this.targetWorkspace_.getVariableById(block.id);
-  if (!old || !current || old.getId() !== block.id ||
+  if (!old || !current || block.announcedVariable_ !== old ||
+      old.getId() !== block.id ||
       current.type !== old.type || current.name !== field.text_ ||
       (current !== old && (current.isLocal || old.isLocal))) {
     return null;
   }
   return field;
+};
+
+/**
+ * Remember which variable the create event just fired for a block was about. No
+ * event is fired while events are disabled, and a block that listeners do not
+ * know about must be rebuilt rather than reused.
+ * @param {!Blockly.Block} block A flyout block.
+ * @private
+ */
+Blockly.Flyout.prototype.markVariableAnnounced_ = function(block) {
+  var field = block.inputList.length === 1 && block.inputList[0].fieldRow[0];
+  if (Blockly.Events.isEnabled() && field instanceof Blockly.FieldVariableGetter) {
+    block.announcedVariable_ = field.getVariable();
+  }
 };
 
 /**
@@ -637,12 +653,14 @@ Blockly.Flyout.prototype.refreshRecycledBlock_ = function(block, xml) {
   }
   var current = this.targetWorkspace_.getVariableById(block.id);
   if (field.variable_ !== current) {
-    field.variable_ = current;
     // The variable was created again, for example by loading a project. The VM
     // drops the monitor block of a deleted variable and adds it back on create.
-    if (Blockly.Events.isEnabled()) {
-      Blockly.Events.fire(new Blockly.Events.BlockCreate(block));
+    if (!Blockly.Events.isEnabled()) {
+      return false;
     }
+    field.variable_ = current;
+    Blockly.Events.fire(new Blockly.Events.BlockCreate(block));
+    this.markVariableAnnounced_(block);
   }
   return true;
 };

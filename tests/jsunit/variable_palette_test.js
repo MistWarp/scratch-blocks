@@ -379,3 +379,44 @@ function test_unknownVariableIdsCountAsUsesByName() {
     ws.dispose();
   }
 }
+
+function test_variablesShownWithEventsDisabledAreAnnouncedLater() {
+  paletteTest(function(ws) {
+    var created;
+    var oldFire = Blockly.Events.fire;
+    Blockly.Events.fire = function(event) {
+      if (event.type == Blockly.Events.CREATE && Blockly.Events.isEnabled()) {
+        created.push(event.blockId);
+      }
+      oldFire(event);
+    };
+    var showQuietly = function() {
+      Blockly.Events.disable();
+      showPalette(ws);
+      Blockly.Events.enable();
+    };
+    var assertAnnounced = function(message) {
+      created = [];
+      showPalette(ws);
+      assertTrue(message, created.indexOf('v1') !== -1);
+      created = [];
+      showPalette(ws);
+      assertFalse(message + ', only once', created.indexOf('v1') !== -1);
+    };
+    try {
+      created = [];
+      ws.setToolboxRefreshEnabled(false);
+      addPaletteVariables(ws);
+      showQuietly();
+      assertAnnounced('Built with events disabled');
+      Blockly.Events.disable();
+      ws.clear();
+      Blockly.Events.enable();
+      addPaletteVariables(ws);
+      showQuietly();
+      assertAnnounced('Refreshed with events disabled');
+    } finally {
+      Blockly.Events.fire = oldFire;
+    }
+  });
+}
