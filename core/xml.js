@@ -1631,12 +1631,14 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
    * Render every script, right now. For the things that have to act on the
    * whole workspace at once (deleting all the blocks, tidying them up).
    * @param {Array.<string>=} opt_ids Only load scripts containing these blocks.
+   * @param {function(!Object): boolean=} opt_filter Only load matching scripts.
    */
-  var materializeScripts = function(opt_ids) {
+  var materializeScripts = function(opt_ids, opt_filter) {
     if (!scripts.length) {
       return;
     }
     var rootIds = null;
+    var built = false;
     if (opt_ids) {
       rootIds = Object.create(null);
       var ctx = null;
@@ -1677,6 +1679,10 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
           dropScript(script);
           continue;
         }
+        if (opt_filter && !opt_filter(script)) {
+          continue;
+        }
+        built = true;
         var guard = 0;
         while (!script.loaded && !script.failed && guard++ < 1e7) {
           stepScript(script);
@@ -1687,6 +1693,9 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
       }
     } finally {
       Blockly.Field.stopCache();
+    }
+    if (opt_filter && !built) {
+      return;
     }
     flushReveals(true);
     updateBounds();
@@ -1700,6 +1709,21 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
   };
   workspace.materializeScriptsForBlockIds = function(ids) {
     materializeScripts(ids);
+  };
+  /**
+   * Render only the unloaded scripts that refer to a variable.
+   * @param {!Blockly.VariableModel} variable The variable.
+   * @param {boolean=} opt_byNameOnly Blocks that will be built from a live
+   *     description only matter if they name the variable without its ID.
+   */
+  workspace.materializeScriptsUsingVariable = function(variable,
+      opt_byNameOnly) {
+    materializeScripts(undefined, function(script) {
+      return script.desc ?
+          Blockly.Xml.descUsesVariable_(script.desc, script.ctx, variable,
+              !!opt_byNameOnly) :
+          Blockly.Xml.domUsesVariable_(script.xmlNode, variable);
+    });
   };
   workspace.wakeVirtualScripts_ = wake;
   /**
@@ -1748,6 +1772,7 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
     workspace.getUnloadedBlockCount = null;
     workspace.materializeAllScripts = null;
     workspace.materializeScriptsForBlockIds = null;
+    workspace.materializeScriptsUsingVariable = null;
     workspace.wakeVirtualScripts_ = null;
     workspace.isUnloadedBlockId = null;
     for (var i = 0; i < scripts.length; i++) {
@@ -2811,6 +2836,61 @@ Blockly.Xml.forEachDescBlock = function(desc, ctx, callback) {
   if (desc.next) {
     Blockly.Xml.forEachDescBlock(ctx.blocks[desc.next], ctx, callback);
   }
+};
+
+/**
+ * @param {!Object} desc Top block description.
+ * @param {!Object} ctx Load context.
+ * @param {!Blockly.VariableModel} variable The variable.
+ * @param {boolean} byNameOnly Ignore references made by ID.
+ * @return {boolean} Whether building this script would refer to the variable.
+ * @private
+ */
+Blockly.Xml.descUsesVariable_ = function(desc, ctx, variable, byNameOnly) {
+  var id = variable.getId();
+  var seen = Object.create(null);
+  var stack = [desc.id];
+  while (stack.length) {
+    var blockId = stack.pop();
+    var block = blockId && !seen[blockId] && ctx.blocks[blockId];
+    if (!block) {
+      continue;
+    }
+    seen[blockId] = true;
+    for (var fieldName in block.fields) {
+      var field = block.fields[fieldName];
+      // An ID the workspace does not have resolves to the variable of that name.
+      if (field.id && variable.workspace.getVariableById(field.id) ?
+          !byNameOnly && field.id == id :
+          (typeof field.variableType == 'string' || field.name == 'VARIABLE' ||
+              field.name == 'LIST') &&
+          Blockly.Xml.descFieldValue_(field) === variable.name) {
+        return true;
+      }
+    }
+    for (var inputName in block.inputs) {
+      stack.push(block.inputs[inputName].block, block.inputs[inputName].shadow);
+    }
+    stack.push(block.next);
+  }
+  return false;
+};
+
+/**
+ * @param {!Element} xmlBlock Top block of a script.
+ * @param {!Blockly.VariableModel} variable The variable.
+ * @return {boolean} Whether building this script would refer to the variable.
+ * @private
+ */
+Blockly.Xml.domUsesVariable_ = function(xmlBlock, variable) {
+  var fields = xmlBlock.getElementsByTagName('field');
+  for (var i = 0; i < fields.length; i++) {
+    if (fields[i].getAttribute('id') == variable.getId() ||
+        fields[i].textContent === variable.name) {
+      return true;
+    }
+  }
+  return false;
 };
 
 /**

@@ -49,6 +49,14 @@ Blockly.VariableMap = function(workspace) {
   this.variableMap_ = {};
 
   /**
+   * Where each variable was last seen, by ID. Entries are checked against
+   * variableMap_ before use, so the lists can be edited directly.
+   * @type {!Object.<string, !{variable: !Blockly.VariableModel, index: number}>}
+   * @private
+   */
+  this.idIndex_ = Object.create(null);
+
+  /**
    * The workspace this map belongs to.
    * @type {!Blockly.Workspace}
    */
@@ -60,6 +68,7 @@ Blockly.VariableMap = function(workspace) {
  */
 Blockly.VariableMap.prototype.clear = function() {
   this.variableMap_ = new Object(null);
+  this.idIndex_ = Object.create(null);
 };
 
 /* Begin functions for renaming variables. */
@@ -73,10 +82,8 @@ Blockly.VariableMap.prototype.clear = function() {
 Blockly.VariableMap.prototype.renameVariable = function(variable, newName) {
   var type = variable.type;
   var conflictVar = this.getVariable(newName, type);
-  // Every block that uses the variable has to be renamed, including the ones in
-  // scripts the workspace has not rendered.
-  if (this.workspace.materializeAllScripts) {
-    this.workspace.materializeAllScripts();
+  if (this.workspace.materializeScriptsUsingVariable) {
+    this.workspace.materializeScriptsUsingVariable(variable, true);
   }
   var blocks = this.workspace.getAllBlocks();
   Blockly.Events.setGroup(true);
@@ -217,6 +224,10 @@ Blockly.VariableMap.prototype.createVariable = function(name,
   // Else append the variable to the preexisting list.
     this.variableMap_[opt_type].push(variable);
   }
+  this.idIndex_[opt_id] = {
+    variable: variable,
+    index: this.variableMap_[opt_type].length - 1
+  };
   return variable;
 };
 
@@ -337,16 +348,41 @@ Blockly.VariableMap.prototype.getVariable = function(name, opt_type) {
  * @return {?Blockly.VariableModel} The variable with the given id.
  */
 Blockly.VariableMap.prototype.getVariableById = function(id) {
+  var entry = this.idIndex_[id];
+  if (entry) {
+    var list = this.variableMap_[entry.variable.type];
+    if (list && list[entry.index] === entry.variable &&
+        entry.variable.getId() == id) {
+      return entry.variable;
+    }
+  }
   var keys = Object.keys(this.variableMap_);
   for (var i = 0; i < keys.length; i++ ) {
     var key = keys[i];
     for (var j = 0, variable; variable = this.variableMap_[key][j]; j++) {
       if (variable.getId() == id) {
+        this.reindex_();
         return variable;
       }
     }
   }
   return null;
+};
+
+/**
+ * Rebuild the ID index after finding it out of date.
+ * @private
+ */
+Blockly.VariableMap.prototype.reindex_ = function() {
+  var index = Object.create(null);
+  var keys = Object.keys(this.variableMap_);
+  for (var i = 0; i < keys.length; i++) {
+    var list = this.variableMap_[keys[i]];
+    for (var j = 0; j < list.length; j++) {
+      index[list[j].getId()] = {variable: list[j], index: j};
+    }
+  }
+  this.idIndex_ = index;
 };
 
 /**
@@ -404,10 +440,9 @@ Blockly.VariableMap.prototype.getAllVariables = function() {
  */
 Blockly.VariableMap.prototype.getVariableUsesById = function(id) {
   var uses = [];
-  // A variable used only in scripts that are not rendered is still used; the
-  // answer here decides whether they get deleted.
-  if (this.workspace.materializeAllScripts) {
-    this.workspace.materializeAllScripts();
+  var variable = this.getVariableById(id);
+  if (variable && this.workspace.materializeScriptsUsingVariable) {
+    this.workspace.materializeScriptsUsingVariable(variable);
   }
   var blocks = this.workspace.getAllBlocks();
   // Iterate through every block and check the name.
