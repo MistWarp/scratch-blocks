@@ -34,6 +34,7 @@ goog.require('Blockly.Events.BlockCreate');
 goog.require('Blockly.Frame');
 goog.require('Blockly.Events.VarCreate');
 
+goog.require('Blockly.ScriptMeasurer');
 goog.require('Blockly.utils');
 goog.require('goog.asserts');
 goog.require('goog.dom');
@@ -478,6 +479,12 @@ Blockly.Xml.createBlockDisposer_ = function(topBlock) {
 Blockly.Xml.DEFERRED_RENDER_BUDGET_MS = 8;
 Blockly.Xml.DEFERRED_RENDER_MIN_BUDGET_MS = 2;
 Blockly.Xml.DEFERRED_RENDER_BACKGROUND_BUDGET_MS = 2;
+Blockly.Xml.DEFERRED_RENDER_PANNING_BUDGET_MS = 6;
+Blockly.Xml.DEFERRED_OUTLINE_BUDGET_MS = 6;
+Blockly.Xml.DEFERRED_IDLE_BUDGET_MS = 12;
+Blockly.Xml.DEFERRED_IDLE_RETRY_MS = 300;
+Blockly.Xml.DEFERRED_EXTENTS_BUDGET_MS = 20;
+Blockly.Xml.DEFERRED_ESTIMATE_MARGIN = 1.5;
 Blockly.Xml.DEFERRED_SCROLL_IDLE_MS = 120;
 
 /**
@@ -496,8 +503,8 @@ Blockly.Xml.DEFERRED_FRAME_TARGET_MS = 12;
 Blockly.Xml.DEFERRED_SLOW_FRAME_MS = 24;
 
 /**
- * Showing finished scripts repaints everything already on screen, so they are
- * shown in batches: at most this often, and only once the batch holds at least
+ * Showing finished scripts repaints everything already on screen, so scripts
+ * that are on screen are shown in batches: at most this often, and only once the batch holds at least
  * DEFERRED_REVEAL_MIN_BLOCKS blocks or DEFERRED_REVEAL_GROWTH times the blocks
  * already showing. Batches grow with the workspace, which keeps the number of
  * repaints logarithmic in its size instead of linear.
@@ -514,6 +521,9 @@ Blockly.Xml.DEFERRED_BLOCK_HEIGHT_ESTIMATE = 48;
  * near them.
  */
 Blockly.Xml.VIRTUAL_LOAD_SCREENS = 0.75;
+Blockly.Xml.VIRTUAL_LOOKAHEAD_MS = 400;
+Blockly.Xml.OUTLINE_LOOKAHEAD_MS = 120;
+Blockly.Xml.VIRTUAL_LOOKAHEAD_SCREENS = 3;
 
 /**
  * How much further out than the load distance a script has to be before it is
@@ -711,6 +721,9 @@ Blockly.Xml.domToWorkspaceDeferred = function(xml, workspace, opt_callbacks,
           estimate: size.count,
           visible: size.visible,
           rows: size.rows,
+          estimatedWidth: size.width,
+          estimatedHeight: size.height,
+          comments: size.comments,
           procedure: size.procedure,
           phase: -1,
           topBlock: null,
@@ -752,12 +765,22 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
   var scheduled = false;
   var processFrame;
   var settle;
+  var markChanged;
+  var scriptDistance;
+  var idleWork;
+  var wakeIdle;
+  var pendingReveal = [];
   var announcedDone = false;
   var cacheOpen = true;
   var sweepTimer = null;
   var settleTimer = null;
   var boundsDirty = false;
   var settleWork = true;
+  var outlinesReady = false;
+  var extentsReady = false;
+  var idleHandle = null;
+  var idleTimer = null;
+  var measureIndex = 0;
   var budget = Blockly.Xml.DEFERRED_RENDER_BUDGET_MS;
   var lastFrameTime = 0;
   var busyLastFrame = false;
@@ -774,38 +797,77 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
     return (typeof performance != 'undefined' && performance.now) ?
         performance.now() : Date.now();
   };
-  // The footprint a script takes up while it is not rendered. Scripts that
-  // have been rendered before keep their measured size, so unloading and
-  // reloading them never moves the scrollable area.
+  var measurer = null;
+  var sizes = workspace.scriptSizes_ ||
+      (workspace.scriptSizes_ = new window.WeakMap());
+  var setSize = function(script, width, height) {
+    if (script.width === width && script.height === height) return;
+    script.width = width;
+    script.height = height;
+    markChanged();
+  };
+  var rememberSize = function(script) {
+    if (script.desc && script.width) {
+      sizes.set(script.desc, {width: script.width, height: script.height});
+    }
+  };
+  for (var known = 0; known < scripts.length; known++) {
+    var knownSize = scripts[known].desc && sizes.get(scripts[known].desc);
+    if (knownSize) {
+      scripts[known].width = knownSize.width;
+      scripts[known].height = knownSize.height;
+    }
+  }
   var placeholderSize = function(script) {
     return {
-      width: script.width || phWidth,
-      height: script.height || script.rows * Blockly.Xml.DEFERRED_BLOCK_HEIGHT_ESTIMATE
+      width: script.width || script.estimatedWidth || phWidth,
+      height: script.height || script.estimatedHeight ||
+          script.rows * Blockly.Xml.DEFERRED_BLOCK_HEIGHT_ESTIMATE
     };
   };
-  var markChanged = function() {
+  var measureScript = function(script, shouldYield) {
+    if (script.measured || !script.desc) return true;
+    if (!measurer) measurer = new Blockly.ScriptMeasurer(workspace);
+    if (!script.measureJob) script.measureJob = measurer.begin(script.desc, script.ctx);
+    var job = script.measureJob;
+    if (!measurer.advance(job, shouldYield)) return false;
+    script.measureJob = null;
+    script.measured = true;
+    script.exact = job.exact;
+    if (job.exact) {
+      setSize(script, job.width, job.height);
+      rememberSize(script);
+    }
+    return job;
+  };
+  markChanged = function() {
     boundsDirty = true;
     settleWork = true;
   };
   var updateBounds = function(opt_exact) {
     boundsDirty = false;
     var bounds = null;
-    for (var i = 0; i < scripts.length; i++) {
-      var script = scripts[i];
-      if (script.loaded || !script.hasPosition) {
-        continue;
-      }
-      var size = placeholderSize(script);
-      var left = workspace.RTL ? script.x - size.width : script.x;
+    var include = function(x, y, size) {
+      var left = workspace.RTL ? x - size.width : x;
       var right = left + size.width;
-      var bottom = script.y + size.height;
+      var bottom = y + size.height;
       if (!bounds) {
-        bounds = {left: left, top: script.y, right: right, bottom: bottom};
+        bounds = {left: left, top: y, right: right, bottom: bottom};
       } else {
         bounds.left = Math.min(bounds.left, left);
-        bounds.top = Math.min(bounds.top, script.y);
+        bounds.top = Math.min(bounds.top, y);
         bounds.right = Math.max(bounds.right, right);
         bounds.bottom = Math.max(bounds.bottom, bottom);
+      }
+    };
+    for (var i = 0; i < scripts.length; i++) {
+      var script = scripts[i];
+      if ((script.loaded && pendingReveal.indexOf(script) === -1) || !script.hasPosition) {
+        continue;
+      }
+      include(script.x, script.y, placeholderSize(script));
+      for (var c = 0; script.comments && c < script.comments.length; c++) {
+        include(script.comments[c].x, script.comments[c].y, script.comments[c]);
       }
     }
     // While scripts are still streaming in, the scrollable area must not
@@ -825,8 +887,13 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
     }
     workspace.deferredContentBounds_ = bounds;
   };
+  var inCollapsedFrame = function(script) {
+    return !!script.desc && (workspace.topFrames_ || []).some(function(frame) {
+      return frame.isCollapsed() && frame.getBlockIds().indexOf(script.desc.id) !== -1;
+    });
+  };
   var addPlaceholder = function(script) {
-    if (script.placeholder || !script.hasPosition || !canvas) {
+    if (script.placeholder || script.desc || !script.hasPosition || !canvas) {
       return;
     }
     var size = placeholderSize(script);
@@ -845,6 +912,19 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
       goog.dom.removeNode(script.placeholder);
       script.placeholder = null;
     }
+  };
+
+  var addOutline = function(script, shouldYield) {
+    script.measured = false;
+    var job = measureScript(script, shouldYield);
+    if (!job) return false;
+    if (!script.exact) return true;
+    script.placeholder = measurer.createOutline(job);
+    script.placeholder.setAttribute('transform', 'translate(' + script.x + ',' +
+        script.y + ')' + (workspace.RTL ? ' scale(-1 1)' : ''));
+    if (inCollapsedFrame(script)) script.placeholder.style.display = 'none';
+    canvas.insertBefore(script.placeholder, canvas.firstChild);
+    return true;
   };
 
   // A script whose blocks the user deleted, or that is no longer a top level
@@ -870,23 +950,27 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
       var size = Blockly.Xml.measureDesc_(current, script.ctx);
       script.visible = size.visible;
       script.rows = size.rows;
+      script.estimatedWidth = size.width;
+      script.estimatedHeight = size.height;
+      script.comments = size.comments;
       script.estimate = size.count;
       script.procedure = size.procedure;
+      script.measured = false;
+      script.measureJob = null;
     }
     return !!current && current.topLevel !== false;
   };
 
-  var pendingReveal = [];
-  var pendingRevealBlocks = 0;
   var lastReveal = -Infinity;
   var revealRoot = function(block) {
     if (!block || !block.workspace) return;
+    block.awaitingReveal_ = false;
     var svgRoot = block.getSvgRoot();
     if (!svgRoot) return;
+    svgRoot.style.visibility = '';
     if (staging && svgRoot.parentNode === staging) {
       canvas.appendChild(svgRoot);
     }
-    svgRoot.style.visibility = '';
     Blockly.Xml.restoreFrameVisibility_(workspace, block);
   };
   var revealScript = function(script) {
@@ -896,29 +980,44 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
       if (!script.loose[i].getParent()) revealRoot(script.loose[i]);
     }
   };
-  var revealedBlocks = function() {
+  var isOnScreen = function(script, viewport) {
+    return !viewport || scriptDistance(script, viewport) === 0;
+  };
+  var revealedBlocks = function(viewport) {
     var count = 0;
     for (var i = 0; i < scripts.length; i++) {
       var script = scripts[i];
-      if (script.loaded && script.topBlock && pendingReveal.indexOf(script) === -1) {
+      if (script.loaded && script.topBlock && pendingReveal.indexOf(script) === -1 &&
+          isOnScreen(script, viewport)) {
         count += script.visible;
       }
     }
     return count;
   };
-  var flushReveals = function(force) {
+  var flushReveals = function(force, viewport) {
     if (!pendingReveal.length) return;
-    var t = now();
-    if (!force) {
-      if (t - lastReveal < Blockly.Xml.DEFERRED_REVEAL_INTERVAL_MS) return;
-      var needed = Math.max(Blockly.Xml.DEFERRED_REVEAL_MIN_BLOCKS,
-          revealedBlocks() * Blockly.Xml.DEFERRED_REVEAL_GROWTH);
-      if (pendingRevealBlocks < needed) return;
-    }
-    lastReveal = t;
     var batch = pendingReveal;
-    pendingReveal = [];
-    pendingRevealBlocks = 0;
+    if (!force) {
+      batch = pendingReveal.filter(function(script) {
+        return !isOnScreen(script, viewport);
+      });
+      if (batch.length !== pendingReveal.length) {
+        var t = now();
+        var pendingBlocks = pendingReveal.reduce(function(count, script) {
+          return count + script.visible;
+        }, 0);
+        if (t - lastReveal >= Blockly.Xml.DEFERRED_REVEAL_INTERVAL_MS &&
+            pendingBlocks >= Math.max(Blockly.Xml.DEFERRED_REVEAL_MIN_BLOCKS,
+                revealedBlocks(viewport) * Blockly.Xml.DEFERRED_REVEAL_GROWTH)) {
+          batch = pendingReveal;
+          lastReveal = t;
+        }
+      }
+    }
+    pendingReveal = batch === pendingReveal ? [] :
+        pendingReveal.filter(function(script) {
+          return batch.indexOf(script) === -1;
+        });
     for (var i = 0; i < batch.length; i++) {
       revealScript(batch[i]);
     }
@@ -955,6 +1054,7 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
       var roots = [topBlock].concat(script.loose || []);
       for (var r = 0; r < roots.length; r++) {
         roots[r].setConnectionsHidden(true);
+        roots[r].awaitingReveal_ = true;
         var svgRoot = roots[r].getSvgRoot();
         if (svgRoot) {
           svgRoot.style.visibility = 'hidden';
@@ -989,6 +1089,9 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
   // on in the VM, which is what everything is actually built from, so this only
   // discards a view of them. Events stay off: the VM must not hear a delete.
   var unloadScript = function(script) {
+    var size = script.topBlock.getHeightWidth();
+    setSize(script, size.width, size.height);
+    rememberSize(script);
     script.disposer = Blockly.Xml.createBlockDisposer_(script.topBlock);
     script.loaded = false;
   };
@@ -998,6 +1101,9 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
     var size = Blockly.Xml.measureDesc_(script.desc, script.ctx);
     script.visible = size.visible;
     script.rows = size.rows;
+    script.estimatedWidth = size.width;
+    script.estimatedHeight = size.height;
+    script.comments = size.comments;
     script.estimate = size.count;
     script.procedure = size.procedure;
     script.topBlock = null;
@@ -1107,7 +1213,7 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
       bottom: top + (metrics.viewHeight / scale)
     };
   };
-  var scriptDistance = function(script, viewport) {
+  scriptDistance = function(script, viewport) {
     var size = script.loaded && script.topBlock ? script.topBlock.getHeightWidth() :
         placeholderSize(script);
     var left = workspace.RTL ? script.x - size.width : script.x;
@@ -1122,6 +1228,76 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
   // Scripts that just came within loading range get their placeholder right
   // away, so a freshly scrolled-to area shows where its scripts are instead of
   // staying blank until each one's turn comes.
+  var velocityX = 0;
+  var velocityY = 0;
+  var lastView = null;
+  var lastViewTime = 0;
+  var trackViewport = function(viewport) {
+    var t = now();
+    var elapsed = t - lastViewTime;
+    if (lastView && elapsed > 0 && elapsed < 200 &&
+        lastView.right - lastView.left === viewport.right - viewport.left) {
+      velocityX = (velocityX + (viewport.left - lastView.left) / elapsed) / 2;
+      velocityY = (velocityY + (viewport.top - lastView.top) / elapsed) / 2;
+    } else {
+      velocityX = velocityY = 0;
+    }
+    lastView = viewport;
+    lastViewTime = t;
+  };
+  var predictViewport = function(viewport, ahead) {
+    var limitX = (viewport.right - viewport.left) * Blockly.Xml.VIRTUAL_LOOKAHEAD_SCREENS;
+    var limitY = (viewport.bottom - viewport.top) * Blockly.Xml.VIRTUAL_LOOKAHEAD_SCREENS;
+    var dx = velocityX * ahead;
+    var dy = velocityY * ahead;
+    dx = Math.max(-limitX, Math.min(limitX, dx));
+    dy = Math.max(-limitY, Math.min(limitY, dy));
+    return dx || dy ? {
+      left: Math.min(viewport.left, viewport.left + dx),
+      right: Math.max(viewport.right, viewport.right + dx),
+      top: Math.min(viewport.top, viewport.top + dy),
+      bottom: Math.max(viewport.bottom, viewport.bottom + dy)
+    } : null;
+  };
+  var loadPriority = function(script, viewport, ahead) {
+    var distance = scriptDistance(script, viewport);
+    return ahead && distance ?
+        Math.min(distance, 1 + scriptDistance(script, ahead)) : distance;
+  };
+  var showOutlines = function(viewport, deadline) {
+    var ahead = predictViewport(viewport, Blockly.Xml.OUTLINE_LOOKAHEAD_MS);
+    var waiting = [];
+    for (var i = 0; i < scripts.length; i++) {
+      var script = scripts[i];
+      if (script.loaded || script.placeholder || script.disposer || !script.desc ||
+          (script.measured && !script.exact) || !isStillOurs(script)) {
+        continue;
+      }
+      var priority = loadPriority(script, viewport, ahead);
+      if (priority <= 1) waiting.push({script: script, priority: priority});
+    }
+    waiting.sort(function(a, b) {
+      return a.priority - b.priority;
+    });
+    var shouldYield = function() {
+      return now() >= deadline;
+    };
+    for (var j = 0; j < waiting.length; j++) {
+      if (!addOutline(waiting[j].script, shouldYield) || shouldYield()) {
+        return j === waiting.length - 1 && !!waiting[j].script.placeholder;
+      }
+    }
+    return true;
+  };
+  var dropFarOutlines = function(viewport, maxDist) {
+    for (var i = 0; i < scripts.length; i++) {
+      var script = scripts[i];
+      if (script.desc && script.placeholder && !script.loaded &&
+          scriptDistance(script, viewport) > maxDist * Blockly.Xml.VIRTUAL_UNLOAD_SCREENS) {
+        removePlaceholder(script);
+      }
+    }
+  };
   var showPlaceholdersNear = function(viewport, maxDist) {
     for (var i = 0; i < scripts.length; i++) {
       var script = scripts[i];
@@ -1186,6 +1362,7 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
 
   // The nearest script that wants loading, or null if nothing near does.
   var pickScript = function(viewport, maxDist) {
+    var ahead = viewport && predictViewport(viewport, Blockly.Xml.VIRTUAL_LOOKAHEAD_MS);
     var best = null;
     var bestDist = Infinity;
     for (var i = scripts.length - 1; i >= 0; i--) {
@@ -1214,20 +1391,14 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
       if (!viewport || !script.hasPosition) {
         return {script: script, dist: 0};
       }
-      var d = scriptDistance(script, viewport);
-      if (script.phase !== -1 || script.builder) {
-        // Already part-way in; finish it rather than leaving a half-built script.
-        return {script: script, dist: d};
-      }
+      var d = loadPriority(script, viewport, ahead);
       if (d > maxDist) {
         continue;
       }
-      if (d < bestDist) {
+      var started = script.phase !== -1 || !!script.builder;
+      if (d < bestDist || (d === bestDist && started)) {
         bestDist = d;
         best = script;
-        if (d === 0) {
-          break;
-        }
       }
     }
     return best ? {script: best, dist: bestDist} : null;
@@ -1302,8 +1473,9 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
     if (script.phase === finalPhase) {
       if (topBlock.workspace) {
         var measured = topBlock.getHeightWidth();
-        script.width = measured.width;
-        script.height = measured.height;
+        setSize(script, measured.width, measured.height);
+        rememberSize(script);
+        script.measured = true;
         if (workspace.intersectionObserver) {
           workspace.intersectionObserver.markDirty(topBlock);
           for (var l = 0; script.loose && l < script.loose.length; l++) {
@@ -1315,8 +1487,7 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
       script.loaded = true;
       script.lastNear = now();
       pendingReveal.push(script);
-      pendingRevealBlocks += script.visible;
-      markChanged();
+      settleWork = true;
     } else if (deferredConnections && script.phase === 2) {
       if (++script.blockIndex >= script.blocks.length) script.phase++;
     } else {
@@ -1330,6 +1501,30 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
         script.blockIndex = deferredConnections && script.phase === 2 ? 0 : script.blocks.length - 1;
       }
     }
+  };
+
+  var measureExtents = function(deadline) {
+    var reach = function(script, vertical) {
+      var size = placeholderSize(script);
+      var margin = script.width ? 1 : Blockly.Xml.DEFERRED_ESTIMATE_MARGIN;
+      return vertical ? script.y + size.height * margin :
+          (workspace.RTL ? -script.x : script.x) + size.width * margin;
+    };
+    var shouldYield = function() {
+      return now() >= deadline;
+    };
+    for (var vertical = 1; vertical >= 0; vertical--) {
+      var order = scripts.slice().sort(function(a, b) {
+        return reach(b, vertical) - reach(a, vertical);
+      });
+      var furthest = -Infinity;
+      for (var i = 0; i < order.length; i++) {
+        if (reach(order[i], vertical) <= furthest) break;
+        if (!order[i].width && !measureScript(order[i], shouldYield)) return false;
+        furthest = Math.max(furthest, reach(order[i], vertical));
+      }
+    }
+    return true;
   };
 
   // Load whatever is near the viewport, a frame's worth at a time.
@@ -1361,7 +1556,7 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
       // the drag. Panning the workspace is fine, so only block drags pause.
       var pausedViewport = getViewport();
       var waiting = pickScript(pausedViewport, Infinity);
-      flushReveals(false);
+      flushReveals(false, pausedViewport);
       reportProgress(waiting && waiting.script, true, pausedViewport,
           pausedViewport ? loadDistance(pausedViewport) : Infinity);
       wake();
@@ -1387,7 +1582,23 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
           viewport.right + ',' + viewport.bottom;
       if (viewportKey !== lastViewportKey) {
         lastViewportKey = viewportKey;
+        trackViewport(viewport);
         showPlaceholdersNear(viewport, maxDist);
+        dropFarOutlines(viewport, maxDist);
+        outlinesReady = false;
+      } else if (now() - lastViewTime > 100) {
+        velocityX = velocityY = 0;
+      }
+      if (!firstFrame && !outlinesReady) {
+        outlinesReady = showOutlines(viewport,
+            now() + Blockly.Xml.DEFERRED_OUTLINE_BUDGET_MS);
+      }
+    }
+    if (!firstFrame && !extentsReady) {
+      extentsReady = measureExtents(now() + Blockly.Xml.DEFERRED_OUTLINE_BUDGET_MS);
+      if (extentsReady) {
+        updateBounds(true);
+        workspace.resizeContents();
       }
     }
     var pick = pickScript(viewport, maxDist);
@@ -1398,32 +1609,39 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
       }
       var deadline;
       if (panning) {
-        deadline = start + Blockly.Xml.DEFERRED_RENDER_BACKGROUND_BUDGET_MS;
+        deadline = start + Math.min(budget, Blockly.Xml.DEFERRED_RENDER_PANNING_BUDGET_MS);
       } else {
         deadline = start + budget;
-        if (hasFrameTime) {
-          deadline = Math.min(deadline, frameTime + Blockly.Xml.DEFERRED_FRAME_TARGET_MS);
-        }
-        deadline = Math.max(deadline, start + Blockly.Xml.DEFERRED_RENDER_MIN_BUDGET_MS);
       }
+      if (hasFrameTime) {
+        deadline = Math.min(deadline, frameTime + Blockly.Xml.DEFERRED_FRAME_TARGET_MS);
+      }
+      deadline = Math.max(deadline, start + Blockly.Xml.DEFERRED_RENDER_MIN_BUDGET_MS);
       // The first frame keeps going past the normal budget for scripts that
       // are actually on screen, so the switch paints real scripts at once.
       // Off-screen work still yields to the deadline and to pending input.
       var firstDeadline = firstFrame && !panning ?
           start + Blockly.Xml.DEFERRED_FIRST_FRAME_BUDGET_MS : 0;
+      var stepped = false;
       while (pick) {
         var t = now();
         var onScreenFirst = pick.dist === 0 && t < firstDeadline;
-        if (!onScreenFirst && (t >= deadline || inputPending())) {
+        if (!onScreenFirst && ((stepped && t >= deadline) || inputPending())) {
           break;
         }
         stepScript(pick.script);
+        stepped = true;
         if (pick.script.loaded || pick.script.failed) {
           pick = pickScript(viewport, maxDist);
         }
       }
+      flushReveals(!pick || pick.dist > 0, viewport);
       if (firstFrame) {
         firstFrame = false;
+        if (viewport) {
+          showOutlines(viewport,
+              now() + Blockly.Xml.DEFERRED_FIRST_FRAME_BUDGET_MS);
+        }
         // A deliberately long first frame says nothing about how busy the
         // page is, so don't let it shrink the budget for the frames after.
         lastFrameTime = 0;
@@ -1431,18 +1649,20 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
         Blockly.Xml.perfMeasure_('first-frame', 'switch-start', 'first-frame-done');
       }
     }
-    flushReveals(!pick);
     if (boundsDirty) {
       updateBounds();
-      // resizeContents() measures every block, so don't do it every frame, and
-      // never mid-pan: the drag runs off metrics captured when it started.
+      // resizeContents() measures every block, so don't do it every frame.
       var t = now();
-      if (workspace.rendered && !panning && t - lastResize > 100) {
+      if (workspace.rendered && extentsReady && t - lastResize > 100) {
         lastResize = t;
         workspace.resizeContents();
       } else {
         boundsDirty = true;
       }
+    }
+    if (!pick && viewport && !(outlinesReady && extentsReady)) {
+      wake(!panning);
+      return;
     }
     if (pick) {
       busyLastFrame = true;
@@ -1499,6 +1719,73 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
         callbacks.onDone();
       }
     }
+    wakeIdle();
+  };
+
+  var isBusy = function() {
+    return !!workspace.currentGesture_ || isScrolling() || scheduled ||
+        (Blockly.WidgetDiv && Blockly.WidgetDiv.isVisible());
+  };
+  var cachedBlockCount = function() {
+    var count = 0;
+    for (var i = 0; i < scripts.length; i++) {
+      if (scripts[i].loaded) count += scripts[i].blocks.length;
+    }
+    return count;
+  };
+  wakeIdle = function(opt_later) {
+    if (cancelled || idleHandle || idleTimer !== null) return;
+    if (opt_later || typeof requestIdleCallback == 'undefined') {
+      idleTimer = setTimeout(function() {
+        idleTimer = null;
+        if (typeof requestIdleCallback == 'undefined') {
+          idleWork();
+        } else {
+          wakeIdle();
+        }
+      }, opt_later ? Blockly.Xml.DEFERRED_IDLE_RETRY_MS : 30);
+      return;
+    }
+    idleHandle = requestIdleCallback(idleWork);
+  };
+  idleWork = function(opt_idle) {
+    idleHandle = null;
+    if (cancelled) return;
+    var viewport = getViewport();
+    if (isBusy() || !viewport) {
+      wakeIdle(true);
+      return;
+    }
+    var deadline = now() + Math.min(Blockly.Xml.DEFERRED_IDLE_BUDGET_MS,
+        opt_idle ? opt_idle.timeRemaining() : Infinity);
+    var shouldYield = function() {
+      return now() >= deadline || inputPending();
+    };
+    while (measureIndex < scripts.length) {
+      var unmeasured = scripts[measureIndex];
+      if (!unmeasured.loaded && !measureScript(unmeasured, shouldYield)) {
+        wakeIdle();
+        return;
+      }
+      measureIndex++;
+    }
+    if (boundsDirty) {
+      updateBounds(true);
+      workspace.resizeContents();
+    }
+    var room = Blockly.Xml.VIRTUAL_CACHE_BLOCKS - cachedBlockCount();
+    var pick = pickScript(viewport, Infinity);
+    if (!pick || pick.script.estimate > room) return;
+    Blockly.Field.startCache();
+    try {
+      while (!pick.script.loaded && !pick.script.failed && !shouldYield()) {
+        stepScript(pick.script);
+      }
+    } finally {
+      Blockly.Field.stopCache();
+    }
+    flushReveals(true, viewport);
+    wakeIdle();
   };
 
   var sweep = function() {
@@ -1506,10 +1793,7 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
       return;
     }
     if (workspace.currentGesture_ || isScrolling() || (Blockly.WidgetDiv && Blockly.WidgetDiv.isVisible())) return;
-    var cachedBlocks = 0;
-    for (var c = 0; c < scripts.length; c++) {
-      if (scripts[c].loaded) cachedBlocks += scripts[c].blocks.length;
-    }
+    var cachedBlocks = cachedBlockCount();
     if (cachedBlocks <= Blockly.Xml.VIRTUAL_CACHE_BLOCKS) return;
     var viewport = getViewport();
     if (!viewport) {
@@ -1583,6 +1867,18 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
     }
     return out;
   };
+  var locateBlock = function(script, id) {
+    if (!measurer) measurer = new Blockly.ScriptMeasurer(workspace);
+    var job = measurer.begin(script.desc, script.ctx);
+    measurer.advance(job, function() {
+      return false;
+    });
+    var node = job.exact && measurer.place(job).filter(function(placed) {
+      return placed.desc.id === id;
+    })[0];
+    return node ? {x: script.x + node.x, y: script.y + node.y} :
+        {x: script.x, y: script.y};
+  };
   workspace.findDeferredScriptByBlockId = function(id) {
     for (var i = 0; i < scripts.length; i++) {
       var s = scripts[i];
@@ -1597,7 +1893,7 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
           }
         });
         if (found) {
-          return {x: s.x, y: s.y};
+          return locateBlock(s, id);
         }
         continue;
       }
@@ -1744,6 +2040,8 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
     return false;
   };
 
+  extentsReady = measureExtents(now() + Blockly.Xml.DEFERRED_EXTENTS_BUDGET_MS);
+
   // Far-off scripts only need bounds, not thousands of invisible SVG nodes.
   var initialViewport = getViewport();
   var initialDistance = initialViewport ? loadDistance(initialViewport) : Infinity;
@@ -1758,6 +2056,27 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
 
   var teardown = function() {
     flushReveals(true);
+    for (var r = 0; r < scripts.length; r++) {
+      var top = scripts[r].topBlock;
+      if (scripts[r].loaded && top && top.workspace && !top.getParent()) {
+        var topSize = top.getHeightWidth();
+        scripts[r].width = topSize.width;
+        scripts[r].height = topSize.height;
+      }
+      rememberSize(scripts[r]);
+    }
+    if (measurer) {
+      measurer.dispose();
+      measurer = null;
+    }
+    if (idleHandle) {
+      cancelIdleCallback(idleHandle);
+      idleHandle = null;
+    }
+    if (idleTimer !== null) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
     if (channel) {
       channelCallback = null;
       channel.port1.close();
@@ -2649,8 +2968,20 @@ Blockly.Xml.measureDesc_ = function(desc, ctx) {
   var rows = 1;
   var prototypeMutation = null;
   var hasReturn = false;
+  var comments = [];
   Blockly.Xml.forEachDescBlock(desc, ctx, function(d) {
     count++;
+    var comment = d.comment && ctx.comments && ctx.comments[d.comment];
+    if (comment && typeof comment.x == 'number' && typeof comment.y == 'number') {
+      comments.push({
+        x: comment.x,
+        y: comment.y,
+        width: comment.minimized ? Blockly.ScratchBlockComment.MINIMIZE_WIDTH :
+            comment.width,
+        height: comment.minimized ? Blockly.ScratchBubble.TOP_BAR_HEIGHT :
+            comment.height
+      });
+    }
     if (!d.shadow) {
       visible++;
     }
@@ -2663,14 +2994,56 @@ Blockly.Xml.measureDesc_ = function(desc, ctx) {
       hasReturn = true;
     }
   });
+  var size = Blockly.Xml.estimateStackSize_(desc, ctx, Object.create(null));
   // The procedure summary lets toolbox refreshes find custom block
   // definitions in unrendered scripts without walking them again.
   return {
     count: count,
+    width: size.width,
+    height: size.height,
+    comments: comments,
     visible: visible,
     rows: rows,
     procedure: prototypeMutation ? {mutation: prototypeMutation, hasReturn: hasReturn} : null
   };
+};
+
+/**
+ * @param {!Object} desc Top block description of a stack.
+ * @param {!Object} ctx Load context.
+ * @param {!Object} seen IDs already visited.
+ * @return {!{width: number, height: number}} Rough size of the stack.
+ * @private
+ */
+Blockly.Xml.estimateStackSize_ = function(desc, ctx, seen) {
+  var size = {width: 0, height: 0};
+  for (var d = desc; d && !seen[d.id]; d = d.next && ctx.blocks[d.next]) {
+    seen[d.id] = true;
+    var width = d.shadow ? 16 : 60;
+    var height = d.shadow ? 32 : 40;
+    for (var fieldName in d.fields) {
+      width += 7 * Math.min(Blockly.BlockSvg.MAX_DISPLAY_LENGTH,
+          Blockly.Xml.descFieldValue_(d.fields[fieldName]).length);
+    }
+    var stacks = 0;
+    var stackWidth = 0;
+    for (var inputName in d.inputs) {
+      var input = d.inputs[inputName];
+      var child = ctx.blocks[input.block || input.shadow];
+      if (!child) continue;
+      var childSize = Blockly.Xml.estimateStackSize_(child, ctx, seen);
+      if (inputName.indexOf('SUBSTACK') === 0) {
+        stacks += childSize.height + 32;
+        stackWidth = Math.max(stackWidth, childSize.width + 16);
+      } else {
+        width += childSize.width + 8;
+        height = Math.max(height, childSize.height + 8);
+      }
+    }
+    size.width = Math.max(size.width, width, stackWidth);
+    size.height += height + stacks + (d.shadow ? 0 : 4);
+  }
+  return size;
 };
 
 /**

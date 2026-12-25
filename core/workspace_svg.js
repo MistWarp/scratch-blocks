@@ -698,8 +698,7 @@ Blockly.WorkspaceSvg.prototype.updateScreenCalculations_ = function() {
 
 /**
  * If enabled, resize the parts of the workspace that change when the workspace
- * contents (e.g. block positions) change.  This will also scroll the
- * workspace contents if needed.
+ * contents (e.g. block positions) change.
  * @package
  */
 Blockly.WorkspaceSvg.prototype.resizeContents = function() {
@@ -707,10 +706,7 @@ Blockly.WorkspaceSvg.prototype.resizeContents = function() {
     return;
   }
   if (this.scrollbar) {
-    // TODO(picklesrus): Once rachel-fenichel's scrollbar refactoring
-    // is complete, call the method that only resizes scrollbar
-    // based on contents.
-    this.scrollbar.resize();
+    this.scrollbar.update();
   }
   this.updateInverseScreenCTM();
 };
@@ -1630,7 +1626,6 @@ Blockly.WorkspaceSvg.prototype.flushWheel_ = function() {
     return;
   }
   if (pending.dx || pending.dy) {
-    this.startDragMetrics = this.getMetrics();
     this.scroll(this.scrollX - pending.dx, this.scrollY - pending.dy);
   }
   if (pending.zoom) {
@@ -1646,7 +1641,9 @@ Blockly.WorkspaceSvg.prototype.flushWheel_ = function() {
  *   containing the blocks on the workspace.
  */
 Blockly.WorkspaceSvg.prototype.getBlocksBoundingBox = function() {
-  var topBlocks = this.getTopBlocks(false);
+  var topBlocks = this.getTopBlocks(false).filter(function(block) {
+    return block.rendered && !block.awaitingReveal_;
+  });
   var topComments = this.getTopComments(false);
   var topElements = topBlocks.concat(topComments).concat(this.getTopFrames());
   var deferredBounds = this.deferredContentBounds_;
@@ -2244,24 +2241,52 @@ Blockly.WorkspaceSvg.prototype.setScale = function(newScale) {
 
 /**
  * Scroll the workspace by a specified amount, keeping in the bounds.
- * Be sure to set this.startDragMetrics with cached metrics before calling.
  * @param {number} x Target X to scroll to
  * @param {number} y Target Y to scroll to
  */
 Blockly.WorkspaceSvg.prototype.scroll = function(x, y) {
-  var metrics = this.startDragMetrics; // Cached values
-  x = Math.min(x, -metrics.contentLeft);
-  y = Math.min(y, -metrics.contentTop);
-  x = Math.max(x, metrics.viewWidth - metrics.contentLeft -
-               metrics.contentWidth);
-  y = Math.max(y, metrics.viewHeight - metrics.contentTop -
-               metrics.contentHeight);
   // When the workspace starts scrolling, hide the WidgetDiv without animation.
   // This is to prevent a dispoal animation from happening in the wrong location.
   Blockly.WidgetDiv.hide(true);
   Blockly.DropDownDiv.hideWithoutAnimation();
-  // Move the scrollbars and the page will scroll automatically.
-  this.scrollbar.set(-x - metrics.contentLeft, -y - metrics.contentTop);
+  this.scrollWithinBounds(x, y);
+};
+
+/**
+ * @param {number} x Target X to scroll to.
+ * @param {number} y Target Y to scroll to.
+ * @package
+ */
+Blockly.WorkspaceSvg.prototype.scrollWithinBounds = function(x, y) {
+  var metrics = this.getMetrics();
+  var maxX = Math.max(this.scrollX, -metrics.contentLeft);
+  var maxY = Math.max(this.scrollY, -metrics.contentTop);
+  var minX = Math.min(this.scrollX, metrics.viewWidth - metrics.contentLeft -
+      metrics.contentWidth);
+  var minY = Math.min(this.scrollY, metrics.viewHeight - metrics.contentTop -
+      metrics.contentHeight);
+  this.scrollToExact_(Math.max(minX, Math.min(maxX, x)),
+      Math.max(minY, Math.min(maxY, y)), metrics);
+};
+
+/**
+ * @param {number} x Target X to scroll to.
+ * @param {number} y Target Y to scroll to.
+ * @param {!Object} metrics Current metrics.
+ * @private
+ */
+Blockly.WorkspaceSvg.prototype.scrollToExact_ = function(x, y, metrics) {
+  this.scrollX = x;
+  this.scrollY = y;
+  metrics.viewLeft = -x;
+  metrics.viewTop = -y;
+  var left = x + metrics.absoluteLeft;
+  var top = y + metrics.absoluteTop;
+  this.translate(left, top);
+  if (this.grid_) {
+    this.grid_.moveTo(left, top);
+  }
+  this.scrollbar.update(metrics);
 };
 
 /**

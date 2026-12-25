@@ -299,6 +299,9 @@ Blockly.BlockSvg.prototype.setIntersects = function(intersects) {
   this.setShown_(intersects);
 };
 
+/** @private {boolean} */
+Blockly.BlockSvg.prototype.awaitingReveal_ = false;
+
 /**
  * @param {boolean} intersects Whether to show this block's group.
  * @private

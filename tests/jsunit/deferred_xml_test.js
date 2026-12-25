@@ -6,10 +6,12 @@ goog.require('goog.testing.MockClock');
 function deferredXmlTest(run) {
   var clock = new goog.testing.MockClock(true);
   var oldRaf = window.requestAnimationFrame;
+  var oldChannel = window.MessageChannel;
   var oldCache = Blockly.Xml.VIRTUAL_CACHE_BLOCKS;
   var oldDelay = Blockly.Xml.VIRTUAL_UNLOAD_DELAY_MS;
   var frames = [];
   window.requestAnimationFrame = function(callback) { frames.push(callback); };
+  window.MessageChannel = undefined;
   Blockly.Xml.VIRTUAL_UNLOAD_DELAY_MS = 0;
   Blockly.Blocks.deferred_test = {
     init: function() {
@@ -42,7 +44,7 @@ function deferredXmlTest(run) {
     comments: {}
   };
   var flush = function() {
-    for (var i = 0; frames.length && i < 20; i++) {
+    for (var i = 0; frames.length && i < 200; i++) {
       var batch = frames;
       frames = [];
       batch.forEach(function(callback) { callback(); });
@@ -62,6 +64,7 @@ function deferredXmlTest(run) {
     ws.dispose();
     Blockly.Events.enable();
     window.requestAnimationFrame = oldRaf;
+    window.MessageChannel = oldChannel;
     Blockly.Xml.VIRTUAL_UNLOAD_DELAY_MS = oldDelay;
     Blockly.Xml.VIRTUAL_CACHE_BLOCKS = oldCache;
     clock.dispose();
@@ -75,8 +78,6 @@ function test_deferredLoadViewportAndExport() {
     var done = 0;
     Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred(
         Blockly.Xml.textToDom('<xml/>'), ws, {onDone: function() { done++; }}, ctx);
-    assertEquals('Only nearby scripts need placeholder SVG nodes', 1,
-        ws.getCanvas().querySelectorAll('.blocklyScriptPlaceholder').length);
     flush();
     assertNotNull(ws.getBlockById('near'));
     assertNull(ws.getBlockById('far'));
@@ -999,4 +1000,188 @@ function test_clearFinishesWhenABlockCannotBeDisposed() {
       if (db) assertFalse(!!db.bulkClear_);
     });
   });
+}
+
+function deferredDescs(count) {
+  var ctx = {blocks: {}, scripts: [], comments: {}};
+  for (var i = 0; i < count; i++) {
+    var id = 'script' + i;
+    ctx.scripts.push(id);
+    ctx.blocks[id] = {id: id, opcode: 'deferred_test', topLevel: true,
+      x: 10, y: 10 + i * 2000, next: id + 'next',
+      inputs: {VALUE: {name: 'VALUE', block: id + 'value', shadow: id + 'value'}},
+      fields: {TEXT: {name: 'TEXT', value: 'some longer text ' + i}}};
+    ctx.blocks[id + 'value'] = {id: id + 'value', opcode: 'deferred_number',
+      shadow: true, inputs: {}, fields: {NUM: {name: 'NUM', value: String(Math.pow(10, i))}}};
+    ctx.blocks[id + 'next'] = {id: id + 'next', opcode: 'deferred_test',
+      inputs: {}, fields: {TEXT: {name: 'TEXT', value: 'x'}}};
+  }
+  return ctx;
+}
+
+function checkMeasuredScripts(rtl) {
+  deferredXmlTest(function(ws) {
+    ws.RTL = rtl;
+    var ctx = deferredDescs(4);
+    ctx.scripts.push('hat');
+    ctx.blocks.hat = {id: 'hat', opcode: 'procedures_definition', topLevel: true,
+      x: 900, y: 10, fields: {},
+      inputs: {custom_block: {name: 'custom_block', block: 'proto', shadow: 'proto'}}};
+    ctx.blocks.proto = {id: 'proto', opcode: 'procedures_prototype', shadow: true,
+      fields: {}, inputs: {a1: {name: 'a1', block: 'arg', shadow: 'arg'}},
+      mutation: {tagName: 'mutation', children: [], proccode: 'run ( %s )',
+        argumentids: '["a1"]', argumentnames: '["name"]', argumentdefaults: '[""]',
+        warp: 'false'}};
+    ctx.blocks.arg = {id: 'arg', opcode: 'argument_reporter_string_number',
+      shadow: true, inputs: {}, fields: {VALUE: {name: 'VALUE', value: 'name'}}};
+    var measurer = new Blockly.ScriptMeasurer(ws);
+    var known = Object.keys(ws.blockDB_).length;
+    var jobs = ctx.scripts.map(function(id) {
+      var job = measurer.begin(ctx.blocks[id], ctx);
+      assertTrue(measurer.advance(job, function() { return false; }));
+      measurer.place(job);
+      return job;
+    });
+    assertEquals('Measuring leaves no blocks behind', known, Object.keys(ws.blockDB_).length);
+    assertEquals(0, ws.getTopBlocks(false).length);
+    Blockly.Xml.descsToWorkspace_(ctx, ws);
+    jobs.forEach(function(job) {
+      assertTrue(job.exact);
+      var top = ws.getBlockById(job.root.desc.id);
+      var origin = top.getRelativeToSurfaceXY();
+      var size = top.getHeightWidth();
+      assertRoughlyEquals(size.width, job.width, 0.01);
+      assertRoughlyEquals(size.height, job.height, 0.01);
+      job.nodes.forEach(function(node) {
+        var block = ws.getBlockById(node.desc.id);
+        var xy = block.getRelativeToSurfaceXY();
+        assertRoughlyEquals(xy.x - origin.x, node.x, 0.01);
+        assertRoughlyEquals(xy.y - origin.y, node.y, 0.01);
+        assertEquals(block.svgPath_.getAttribute('d'), node.layout.path);
+      });
+    });
+    measurer.dispose();
+  });
+}
+
+function test_measuredScriptsMatchRenderedScripts() {
+  checkMeasuredScripts(false);
+}
+
+function test_measuredScriptsMatchRenderedScriptsInRtl() {
+  checkMeasuredScripts(true);
+}
+
+function test_deferredLabelsMatchFullRender() {
+  deferredXmlTest(function(ws) {
+    var ctx = {scripts: ['hat'], comments: {}, blocks: {
+      hat: {id: 'hat', opcode: 'procedures_definition', topLevel: true, x: 10, y: 10,
+        fields: {}, inputs: {custom_block: {name: 'custom_block', block: 'proto', shadow: 'proto'}}},
+      proto: {id: 'proto', opcode: 'procedures_prototype', shadow: true, fields: {}, inputs: {},
+        mutation: {tagName: 'mutation', children: [], proccode: 'run ( %s )',
+          argumentids: '["a1"]', argumentnames: '["name"]', argumentdefaults: '[""]',
+          warp: 'false'}}
+    }};
+    var labels = function() {
+      return Array.prototype.map.call(
+          ws.getBlockById('proto').getSvgRoot().querySelectorAll('text'),
+          function(text) { return text.textContent + '@' + text.getAttribute('x'); }).join();
+    };
+    Blockly.Xml.descsToWorkspace_(ctx, ws);
+    var full = labels();
+    ws.clear();
+    Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred(
+        Blockly.Xml.textToDom('<xml/>'), ws, {}, ctx);
+    ws.materializeAllScripts();
+    assertEquals(full, labels());
+  });
+}
+
+function test_deferredScriptsShowTheirOutlineUntilBuilt() {
+  deferredXmlTest(function(ws, unused, view, flush) {
+    var budget = Blockly.Xml.DEFERRED_FIRST_FRAME_BUDGET_MS;
+    var step = Blockly.Xml.DEFERRED_RENDER_MIN_BUDGET_MS;
+    var most = Blockly.Xml.DEFERRED_RENDER_BUDGET_MS;
+    var outline = Blockly.Xml.DEFERRED_OUTLINE_BUDGET_MS;
+    try {
+      Blockly.Xml.DEFERRED_FIRST_FRAME_BUDGET_MS = 0;
+      Blockly.Xml.DEFERRED_RENDER_MIN_BUDGET_MS = 0;
+      Blockly.Xml.DEFERRED_RENDER_BUDGET_MS = 0;
+      Blockly.Xml.DEFERRED_OUTLINE_BUDGET_MS = 1000;
+      Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred(
+          Blockly.Xml.textToDom('<xml/>'), ws, {}, deferredDescs(3));
+      flush.step();
+      view.viewTop = 1;
+      ws.wakeVirtualScripts_();
+      flush.step();
+      assertEquals('Only the script in view has an outline', 1,
+          ws.getCanvas().querySelectorAll('.blocklyScriptOutline').length);
+      Blockly.Xml.DEFERRED_RENDER_MIN_BUDGET_MS = 1000;
+      ws.wakeVirtualScripts_();
+      flush();
+      assertNotNull(ws.getBlockById('script0'));
+      assertEquals('Drawing a script removes its outline', 0,
+          ws.getCanvas().querySelectorAll('.blocklyScriptOutline').length);
+    } finally {
+      Blockly.Xml.DEFERRED_FIRST_FRAME_BUDGET_MS = budget;
+      Blockly.Xml.DEFERRED_RENDER_MIN_BUDGET_MS = step;
+      Blockly.Xml.DEFERRED_RENDER_BUDGET_MS = most;
+      Blockly.Xml.DEFERRED_OUTLINE_BUDGET_MS = outline;
+    }
+  });
+}
+
+function test_deferredContentBoundsDoNotChangeWhenScriptsAreBuilt() {
+  deferredXmlTest(function(ws, unused, view, flush) {
+    Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred(
+        Blockly.Xml.textToDom('<xml/>'), ws, {}, deferredDescs(5));
+    flush();
+    var before = ws.getBlocksBoundingBox();
+    assertNull(ws.getBlockById('script4'));
+    ws.materializeAllScripts();
+    var after = ws.getBlocksBoundingBox();
+    assertNotNull(ws.getBlockById('script4'));
+    assertRoughlyEquals(before.y, after.y, 0.01);
+    assertRoughlyEquals(before.height, after.height, 0.01);
+    assertRoughlyEquals(before.x, after.x, 0.01);
+    assertRoughlyEquals(before.width, after.width, 0.01);
+  });
+}
+
+function test_deferredBlockCanBeLocatedBeforeItIsBuilt() {
+  deferredXmlTest(function(ws, unused, view, flush) {
+    Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred(
+        Blockly.Xml.textToDom('<xml/>'), ws, {}, deferredDescs(5));
+    flush();
+    var found = ws.findDeferredScriptByBlockId('script4next');
+    ws.materializeAllScripts();
+    var xy = ws.getBlockById('script4next').getRelativeToSurfaceXY();
+    assertRoughlyEquals(xy.x, found.x, 0.01);
+    assertRoughlyEquals(xy.y, found.y, 0.01);
+  });
+}
+
+function test_scrollingIsNotMovedByContentChanges() {
+  var div = document.getElementById('blocklyDiv');
+  div.style.display = 'block';
+  var ws = Blockly.inject('blocklyDiv', {scrollbars: true});
+  try {
+    ws.deferredContentBounds_ = {left: 0, top: 0, right: 5000, bottom: 500000};
+    ws.scrollbar.resize();
+    ws.scroll(-100, -200000);
+    assertEquals(-200000, ws.scrollY);
+    ws.deferredContentBounds_ = {left: 0, top: 0, right: 9000, bottom: 400000};
+    ws.scroll(-110, -200010);
+    assertEquals(-110, ws.scrollX);
+    assertEquals(-200010, ws.scrollY);
+    ws.deferredContentBounds_ = {left: 0, top: 0, right: 100, bottom: 1000};
+    ws.resizeContents();
+    assertEquals(-110, ws.scrollX);
+    assertEquals(-200010, ws.scrollY);
+    ws.scrollbar.resize();
+    assertTrue('Resizing the workspace brings the content back', ws.scrollY > -2000);
+  } finally {
+    ws.dispose();
+    div.style.display = 'none';
+  }
 }
