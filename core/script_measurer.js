@@ -626,7 +626,11 @@ Blockly.ScriptMeasurer.prototype.createOutline = function(job) {
 Blockly.ScriptMeasurer.prototype.dispose = function() {
   for (var key in this.templates_) {
     if (this.templates_[key]) {
-      this.discard_(this.templates_[key].block);
+      try {
+        this.discard_(this.templates_[key].block);
+      } catch (e) {
+        console.warn('Could not dispose of a measuring block', e);
+      }
     }
   }
   this.templates_ = Object.create(null);
