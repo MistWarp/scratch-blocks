@@ -83,6 +83,25 @@ Blockly.ContextMenu.show = function(e, options, rtl) {
 };
 
 /**
+ * Longest option text to show in a context menu, in characters.
+ * @type {number}
+ * @const
+ */
+Blockly.ContextMenu.MAX_OPTION_LENGTH = 80;
+
+/**
+ * Shorten option text that would make the menu wider than the editor.
+ * @param {*} text Text of the option.
+ * @return {*} Text that fits in the menu.
+ * @private
+ */
+Blockly.ContextMenu.shortenOptionText_ = function(text) {
+  return typeof text == 'string' ?
+      Blockly.utils.shortenText(text, Blockly.ContextMenu.MAX_OPTION_LENGTH) :
+      text;
+};
+
+/**
  * Create the context menu object and populate it with the given options.
  * @param {!Array.<!Object>} options Array of menu options.
  * @param {boolean} rtl True if RTL, false if LTR.
@@ -107,9 +126,13 @@ Blockly.ContextMenu.populate_ = function(options, rtl) {
   });
 
   for (var i = 0, option; option = options[i]; i++) {
-    var menuItem = new goog.ui.MenuItem(option.text);
+    var text = Blockly.ContextMenu.shortenOptionText_(option.text);
+    var menuItem = new goog.ui.MenuItem(text);
     menuItem.setRightToLeft(rtl);
     menu.addChild(menuItem, true);
+    if (text !== option.text) {
+      menuItem.getElement().title = option.text;
+    }
     menuItem.setEnabled(option.enabled);
     if (option.enabled) {
       goog.events.listen(

@@ -502,14 +502,14 @@ Blockly.FieldTextInput.prototype.resizeEditor_ = function() {
   width = Math.max(width, Blockly.BlockSvg.FIELD_WIDTH_MIN_EDIT * scale);
   width = Math.min(width, Blockly.BlockSvg.FIELD_WIDTH_MAX_EDIT * scale);
   // Add 1px to width and height to account for border (pre-scale)
-  div.style.width = (width / scale + 1) + 'px';
+  var editorWidth = width / scale + 1;
   div.style.height = (Blockly.BlockSvg.FIELD_HEIGHT_MAX_EDIT + 1) + 'px';
   div.style.transform = 'scale(' + scale + ')';
 
   // Use margin-left to animate repositioning of the box (value is unscaled).
   // This is the difference between the default position and the positioning
   // after growing the box.
-  div.style.marginLeft = -0.5 * (width - initialWidth) + 'px';
+  var marginLeft = -0.5 * (width - initialWidth);
 
   // Add 0.5px to account for slight difference between SVG and CSS border
   var borderRadius = this.getBorderRadius() + 0.5;
@@ -527,7 +527,7 @@ Blockly.FieldTextInput.prototype.resizeEditor_ = function() {
   // whereas the right edge is fixed.  Reposition the editor.
   if (this.sourceBlock_.RTL) {
     xy.x += width;
-    xy.x -= div.offsetWidth * scale;
+    xy.x -= Math.round(editorWidth) * scale;
     xy.x += 1 * scale;
   }
   // Shift by a few pixels to line up exactly.
@@ -541,9 +541,50 @@ Blockly.FieldTextInput.prototype.resizeEditor_ = function() {
   if (goog.userAgent.WEBKIT) {
     xy.y -= 1 * scale;
   }
+  var visible = this.getVisibleEditorSpan_(xy.x + marginLeft, width);
+  if (visible) {
+    xy.x = visible.left;
+    marginLeft = 0;
+    editorWidth = visible.width / scale + 1;
+  }
   // Finally, set the actual style
+  div.style.width = editorWidth + 'px';
+  div.style.marginLeft = marginLeft + 'px';
   div.style.left = xy.x + 'px';
   div.style.top = xy.y + 'px';
+};
+
+/**
+ * Space kept between the text editor and the edge of the workspace, in px.
+ * @type {number}
+ * @const
+ */
+Blockly.FieldTextInput.EDITOR_MARGIN = 8;
+
+/**
+ * Find the part of the editor that is inside the workspace. If the editor went
+ * past the edge, the browser would scroll the whole page to show the cursor.
+ * @param {number} left Left edge of the editor in window pixels.
+ * @param {number} width Width of the editor in window pixels.
+ * @return {?{left: number, width: number}} The visible span, or null if the
+ *     whole editor already fits.
+ * @private
+ */
+Blockly.FieldTextInput.prototype.getVisibleEditorSpan_ = function(left, width) {
+  var workspace = this.sourceBlock_.workspace;
+  var bounds = (workspace.targetWorkspace || workspace).getParentSvg()
+      .getBoundingClientRect();
+  var minLeft = bounds.left + Blockly.FieldTextInput.EDITOR_MARGIN;
+  var maxRight = bounds.right - Blockly.FieldTextInput.EDITOR_MARGIN;
+  var right = left + width;
+  if (left >= minLeft && right <= maxRight) {
+    return null;
+  }
+  var minWidth = Math.min(width,
+      Blockly.BlockSvg.FIELD_WIDTH_MIN_EDIT * workspace.scale);
+  left = Math.max(minLeft, Math.min(left, maxRight - minWidth));
+  right = Math.min(maxRight, Math.max(right, left + minWidth));
+  return {left: left, width: right - left};
 };
 
 /**
@@ -583,10 +624,12 @@ Blockly.FieldTextInput.prototype.widgetDispose_ = function() {
     if (thisField.sourceBlock_) {
       if (thisField.sourceBlock_.isShadow()) {
         var size = thisField.sourceBlock_.getHeightWidth();
-        div.style.width = (size.width + 1) + 'px';
+        div.style.width = Math.min(
+            size.width + 1, parseFloat(div.style.width)) + 'px';
         div.style.height = (size.height + 1) + 'px';
       } else {
-        div.style.width = (thisField.size_.width + 1) + 'px';
+        div.style.width = Math.min(thisField.size_.width + 1,
+            parseFloat(div.style.width)) + 'px';
         div.style.height = (Blockly.BlockSvg.FIELD_HEIGHT_MAX_EDIT + 1) + 'px';
       }
     }
