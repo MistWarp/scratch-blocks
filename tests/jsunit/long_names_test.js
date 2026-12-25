@@ -37,7 +37,9 @@ function test_dropdownOption_wrapsOnlyLongText() {
   var text = longNames_repeat('message ', 20);
   var content = Blockly.FieldDropdown.createOptionContent_(text);
   assertEquals(text, content.textContent);
-  assertEquals(text, content.title);
+  content.textContent = 'renamed';
+  content.dispatchEvent(new MouseEvent('mouseenter'));
+  assertEquals('renamed', content.title);
 }
 
 function test_contextMenuOption_shortensOnlyLongText() {

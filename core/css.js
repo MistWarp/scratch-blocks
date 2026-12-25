@@ -866,13 +866,16 @@ Blockly.Css.CONTENT = [
     'padding: 0 !important;',
   '}',
 
+  '.blocklyDropDownDiv .blocklyDropdownMenu .goog-menuitem {',
+    'overflow-wrap: anywhere;',
+    'white-space: normal;',
+  '}',
+
   '.blocklyDropdownLongOption {',
     'display: -webkit-box;',
     '-webkit-box-orient: vertical;',
     '-webkit-line-clamp: 3;',
     'overflow: hidden;',
-    'overflow-wrap: anywhere;',
-    'white-space: normal;',
   '}',
 
   '.blocklyDropDownNumPad {',

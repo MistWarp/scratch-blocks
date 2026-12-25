@@ -112,7 +112,9 @@ Blockly.FieldDropdown.createOptionContent_ = function(text) {
   }
   var content = goog.dom.createDom(
       goog.dom.TagName.SPAN, 'blocklyDropdownLongOption', text);
-  content.title = text;
+  content.addEventListener('mouseenter', function() {
+    content.title = content.textContent;
+  });
   return content;
 };
 
