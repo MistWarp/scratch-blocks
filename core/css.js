@@ -253,6 +253,7 @@ Blockly.Css.CONTENT = [
   '}',
 
   '.blocklyDropDownContent {',
+    'box-sizing: border-box;',
     'max-height: 300px;', // @todo: spec for maximum height.
     'overflow: auto;',
   '}',
