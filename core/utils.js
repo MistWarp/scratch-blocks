@@ -563,6 +563,21 @@ Blockly.utils.wrap = function(text, limit) {
 };
 
 /**
+ * Shorten text to a maximum number of characters, ending in an ellipsis.
+ * @param {string} text Text to shorten.
+ * @param {number} limit Maximum length of the result.
+ * @return {string} The original text if it fits, otherwise a shortened copy.
+ */
+Blockly.utils.shortenText = function(text, limit) {
+  if (text.length <= limit) {
+    return text;
+  }
+  return text.substring(0, limit - 1)
+      .replace(/[\uD800-\uDBFF]$/, '')
+      .replace(/\s+$/, '') + '\u2026';
+};
+
+/**
  * Wrap single line of text to the specified width.
  * @param {string} text Text to wrap.
  * @param {number} limit Width to wrap each line.

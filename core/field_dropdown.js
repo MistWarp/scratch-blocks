@@ -59,6 +59,7 @@ Blockly.FieldDropdown = function(menuGenerator, opt_validator) {
   Blockly.FieldDropdown.superClass_.constructor.call(this, firstTuple[1],
       opt_validator);
   this.addArgType('dropdown');
+  this.limitNameLength_();
 };
 goog.inherits(Blockly.FieldDropdown, Blockly.Field);
 
@@ -77,6 +78,43 @@ Blockly.FieldDropdown.fromJson = function(element) {
  * Horizontal distance that a checkmark overhangs the dropdown.
  */
 Blockly.FieldDropdown.CHECKMARK_OVERHANG = 25;
+
+/**
+ * Widest a menu gets before its options wrap, in px.
+ * @type {number}
+ * @const
+ */
+Blockly.FieldDropdown.MAX_MENU_WIDTH = 480;
+
+/**
+ * Narrowest a menu is allowed to get in a small workspace, in px.
+ * @type {number}
+ * @const
+ */
+Blockly.FieldDropdown.MIN_MENU_WIDTH = 200;
+
+/**
+ * Options longer than this wrap inside the menu.
+ * @type {number}
+ * @const
+ */
+Blockly.FieldDropdown.LONG_OPTION_LENGTH = 40;
+
+/**
+ * Create the content for a menu option that may be too long for one line.
+ * @param {string} text Human-readable text of the option.
+ * @return {string|!Element} The text itself, or an element that wraps it.
+ * @private
+ */
+Blockly.FieldDropdown.createOptionContent_ = function(text) {
+  if (text.length <= Blockly.FieldDropdown.LONG_OPTION_LENGTH) {
+    return text;
+  }
+  var content = goog.dom.createDom(
+      goog.dom.TagName.SPAN, 'blocklyDropdownLongOption', text);
+  content.title = text;
+  return content;
+};
 
 /**
  * Mouse cursor style when over the hotspot that initiates the editor.
@@ -196,6 +234,8 @@ Blockly.FieldDropdown.prototype.showEditor_ = function() {
       image.src = content['src'];
       image.alt = content['alt'] || '';
       content = image;
+    } else {
+      content = Blockly.FieldDropdown.createOptionContent_(String(content));
     }
     var menuItem = new goog.ui.MenuItem(content);
     menuItem.setRightToLeft(this.sourceBlock_.RTL);
@@ -215,6 +255,11 @@ Blockly.FieldDropdown.prototype.showEditor_ = function() {
   menu.render(contentDiv);
   var menuDom = menu.getElement();
   Blockly.utils.addClass(menuDom, 'blocklyDropdownMenu');
+  var boundsElement = this.sourceBlock_.workspace.getParentSvg().parentNode;
+  menuDom.style.maxWidth = Math.max(Blockly.FieldDropdown.MIN_MENU_WIDTH,
+      Math.min(Blockly.FieldDropdown.MAX_MENU_WIDTH,
+          boundsElement.getBoundingClientRect().width -
+          Blockly.FieldDropdown.CHECKMARK_OVERHANG)) + 'px';
   // Record menuSize after adding menu.
   var menuSize = goog.style.getSize(menuDom);
   // Recalculate height for the total content, not only box height.
@@ -240,7 +285,7 @@ Blockly.FieldDropdown.prototype.showEditor_ = function() {
   var secondaryX = primaryX;
   var secondaryY = position.top;
   // Set bounds to workspace; show the drop-down.
-  Blockly.DropDownDiv.setBoundsElement(this.sourceBlock_.workspace.getParentSvg().parentNode);
+  Blockly.DropDownDiv.setBoundsElement(boundsElement);
   Blockly.DropDownDiv.show(
       this, primaryX, primaryY, secondaryX, secondaryY, this.onHide.bind(this));
 

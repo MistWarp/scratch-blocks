@@ -443,6 +443,7 @@ Blockly.Field.prototype.render_ = function() {
   if (this.visible_ && this.textElement_) {
     // Replace the text.
     this.textElement_.textContent = this.getDisplayText_();
+    this.updateNameTooltip_();
     this.updateWidth();
 
     // Update text centering, based on newly calculated width.
@@ -1024,6 +1025,54 @@ Blockly.Field.prototype.getScaledBBox_ = function() {
 };
 
 /**
+ * Maximum characters of a variable, message or menu option name to show on a
+ * block. The full name stays available in a tooltip.
+ * @type {number}
+ * @const
+ */
+Blockly.Field.MAX_NAME_LENGTH = 50;
+
+/**
+ * Put a variable, list or message name into a menu option, shortening it so
+ * the rest of the option stays visible.
+ * @param {string} message Text containing a %1 placeholder.
+ * @param {string} name Name to insert.
+ * @return {string} The message with the name inserted.
+ */
+Blockly.Field.insertName = function(message, name) {
+  var shortName =
+      Blockly.utils.shortenText(name, Blockly.Field.MAX_NAME_LENGTH);
+  return message.replace('%1', function() {
+    return shortName;
+  });
+};
+
+/**
+ * Limit how much of a long name this field shows on its block.
+ * @protected
+ */
+Blockly.Field.prototype.limitNameLength_ = function() {
+  this.maxDisplayLength = Math.min(
+      Blockly.BlockSvg.MAX_DISPLAY_LENGTH, Blockly.Field.MAX_NAME_LENGTH);
+};
+
+/**
+ * Show the full text in a tooltip while the field displays a shortened copy.
+ * @private
+ */
+Blockly.Field.prototype.updateNameTooltip_ = function() {
+  if (this.maxDisplayLength !== Blockly.Field.MAX_NAME_LENGTH) {
+    return;
+  }
+  var tooltip = this.text_ && this.text_.length > this.maxDisplayLength ?
+      this.text_ : null;
+  this.textElement_.tooltip = tooltip;
+  if (this.box_) {
+    this.box_.tooltip = tooltip;
+  }
+};
+
+/**
  * Get the text from this field as displayed on screen.  May differ from getText
  * due to ellipsis, and other formatting.
  * @return {string} Currently displayed text.
@@ -1037,7 +1086,7 @@ Blockly.Field.prototype.getDisplayText_ = function() {
   }
   if (text.length > this.maxDisplayLength) {
     // Truncate displayed string and add an ellipsis ('...').
-    text = text.substring(0, this.maxDisplayLength - 2) + '\u2026';
+    text = Blockly.utils.shortenText(text, this.maxDisplayLength);
   }
   // Replace whitespace with non-breaking spaces so the text doesn't collapse.
   text = text.replace(/\s/g, Blockly.Field.NBSP);
@@ -1107,7 +1156,9 @@ Blockly.Field.prototype.updateTextNode_ = function() {
   var text = this.text_;
   if (text.length > this.maxDisplayLength) {
     // Truncate displayed string and add an ellipsis ('...').
-    text = text.substring(0, this.maxDisplayLength - 2) + '\u2026';
+    text = Blockly.utils.shortenText(text, this.maxDisplayLength);
+  }
+  if (this.text_.length > Blockly.BlockSvg.MAX_DISPLAY_LENGTH) {
     // Add special class for sizing font when truncated
     this.textElement_.setAttribute('class', this.className_ + ' blocklyTextTruncated');
   } else {

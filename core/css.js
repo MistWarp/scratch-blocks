@@ -231,6 +231,8 @@ Blockly.Css.CONTENT = [
     'font-family: "Helvetica Neue", Helvetica, sans-serif;',
     'font-size: 9pt;',
     'opacity: 0.9;',
+    'overflow-wrap: anywhere;',
+    'max-width: min(420px, calc(100vw - 24px));',
     'padding: 2px;',
     'position: absolute;',
     'z-index: 100000;', /* big value for bootstrap3 compatibility */
@@ -857,10 +859,20 @@ Blockly.Css.CONTENT = [
   '.blocklyContextMenu {',
     'border-radius: 4px;',
     'max-height: 100%;',
+    'max-width: calc(100vw - 8px);',
   '}',
 
   '.blocklyDropdownMenu {',
     'padding: 0 !important;',
+  '}',
+
+  '.blocklyDropdownLongOption {',
+    'display: -webkit-box;',
+    '-webkit-box-orient: vertical;',
+    '-webkit-line-clamp: 3;',
+    'overflow: hidden;',
+    'overflow-wrap: anywhere;',
+    'white-space: normal;',
   '}',
 
   '.blocklyDropDownNumPad {',

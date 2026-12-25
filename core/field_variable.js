@@ -59,6 +59,7 @@ Blockly.FieldVariable = function(varname, opt_validator, opt_variableTypes) {
   this.defaultType_ = hasSingleVarType ? opt_variableTypes[0] : '';
   this.variableTypes = opt_variableTypes;
   this.addArgType('variable');
+  this.limitNameLength_();
 
   this.value_ = null;
 };
@@ -326,7 +327,7 @@ Blockly.FieldVariable.dropdownCreate = function() {
     if (deleteText) {
       options.push(
           [
-            deleteText.replace('%1', name),
+            Blockly.Field.insertName(deleteText, name),
             Blockly.DELETE_VARIABLE_ID
           ]);
     }

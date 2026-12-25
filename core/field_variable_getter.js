@@ -44,12 +44,7 @@ Blockly.FieldVariableGetter = function(text, name, opt_varType) {
       Blockly.BlockSvg.FIELD_HEIGHT);
   this.text_ = text;
 
-  /**
-   * Maximum characters of text to display before adding an ellipsis.
-   * Same for strings and numbers.
-   * @type {number}
-   */
-  this.maxDisplayLength = Blockly.BlockSvg.MAX_DISPLAY_LENGTH;
+  this.limitNameLength_();
 
   this.name_ = name;
   this.variableType_ = opt_varType ? opt_varType : '';

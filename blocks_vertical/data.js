@@ -540,7 +540,8 @@ Blockly.Constants.Data.CUSTOM_CONTEXT_MENU_GET_VARIABLE_MIXIN = {
             fieldName)
       };
       var deleteOption = {
-        text: Blockly.Msg.DELETE_VARIABLE.replace('%1', currentVarName),
+        text: Blockly.Field.insertName(
+            Blockly.Msg.DELETE_VARIABLE, currentVarName),
         enabled: true,
         callback: Blockly.Constants.Data.DELETE_OPTION_CALLBACK_FACTORY(this,
             fieldName)
@@ -599,7 +600,8 @@ Blockly.Constants.Data.CUSTOM_CONTEXT_MENU_GET_LIST_MIXIN = {
             fieldName)
       };
       var deleteOption = {
-        text: Blockly.Msg.DELETE_LIST.replace('%1', currentVarName),
+        text: Blockly.Field.insertName(
+            Blockly.Msg.DELETE_LIST, currentVarName),
         enabled: true,
         callback: Blockly.Constants.Data.DELETE_OPTION_CALLBACK_FACTORY(this,
             fieldName)
