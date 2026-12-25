@@ -430,16 +430,50 @@ Blockly.DataCategory.addBlock = function(xmlList, variable, blockType,
           opt_secondValue[1], opt_secondValue[2]);
     }
 
-    var gap = 10;
-    var blockText = '<xml>' +
-        '<block type="' + blockType + '" gap="' + gap + '">' +
-        Blockly.Variables.generateVariableFieldXml_(variable, fieldName) +
-        firstValueField + secondValueField +
-        '</block>' +
-        '</xml>';
-    var block = Blockly.Xml.textToDom(blockText).firstChild;
-    xmlList.push(block);
+    xmlList.push(Blockly.DataCategory.createBlockElement_(variable, blockType,
+        fieldName, '' + firstValueField + secondValueField));
   }
+};
+
+/**
+ * Parsed blocks with an empty variable field, to be cloned for each variable.
+ * @type {!Object.<string, !Element>}
+ * @private
+ */
+Blockly.DataCategory.templates_ = Object.create(null);
+
+/**
+ * @param {!Blockly.VariableModel} variable Variable to select in the field.
+ * @param {string} blockType Type of block.
+ * @param {string} fieldName Name of the variable field.
+ * @param {string} values XML text following the variable field.
+ * @return {!Element} The block element.
+ * @private
+ */
+Blockly.DataCategory.createBlockElement_ = function(variable, blockType,
+    fieldName, values) {
+  var start = '<xml><block type="' + blockType + '" gap="10">';
+  var end = values + '</block></xml>';
+  // Characters the XML parser would reject or rewrite go through the parser.
+  if (/[<&"]|[^ -~]/.test(variable.getId()) ||
+      /[^ -\ud7ff\ue000-\ufffd]/.test(variable.name)) {
+    return Blockly.Xml.textToDom(start +
+        Blockly.Variables.generateVariableFieldXml_(variable, fieldName) +
+        end).firstChild;
+  }
+  var key = blockType + ' ' + fieldName + ' ' + values;
+  var template = Blockly.DataCategory.templates_[key];
+  if (!template) {
+    template = Blockly.Xml.textToDom(start +
+        '<field name="' + fieldName + '"></field>' + end).firstChild;
+    Blockly.DataCategory.templates_[key] = template;
+  }
+  var block = template.cloneNode(true);
+  var field = block.firstChild;
+  field.setAttribute('id', variable.getId());
+  field.setAttribute('variabletype', variable.type || '\'\'');
+  field.textContent = variable.name;
+  return block;
 };
 
 /**

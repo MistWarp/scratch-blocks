@@ -481,6 +481,11 @@ Blockly.Flyout.prototype.show = function(xmlList) {
   var contents = [];
   var gaps = [];
   this.permanentlyDisabled_.length = 0;
+  var recyclable = Object.create(null);
+  for (var r = 0; r < this.recycleBlocks_.length; r++) {
+    var candidate = this.recycleBlocks_[r];
+    (recyclable[candidate.id] || (recyclable[candidate.id] = [])).push(candidate);
+  }
   for (var i = 0, xml; xml = xmlList[i]; i++) {
     // Handle dynamic categories, represented by a name instead of a list of XML.
     // Look up the correct category generation function and call that to get a
@@ -507,17 +512,15 @@ Blockly.Flyout.prototype.show = function(xmlList) {
         // Look for a block that matches the id or type, our createBlock will assign
         // id = type if none existed.
         var id = xml.getAttribute('id') || xml.getAttribute('type');
-        var recycled = this.recycleBlocks_.findIndex(function(block) {
-          return block.id === id;
-        });
-
+        var curBlock = recyclable[id] && recyclable[id].shift();
+        if (curBlock && !this.refreshRecycledBlock_(curBlock, xml)) {
+          curBlock.dispose(false, false);
+          curBlock = null;
+        }
 
         // If we found a recycled item, reuse the BlockSVG from last time.
         // Otherwise, convert the XML block to a BlockSVG.
-        var curBlock;
-        if (recycled > -1) {
-          curBlock = this.recycleBlocks_.splice(recycled, 1)[0];
-        } else {
+        if (!curBlock) {
           curBlock = Blockly.Xml.domToBlock(xml, this.workspace_);
         }
 
@@ -559,6 +562,9 @@ Blockly.Flyout.prototype.show = function(xmlList) {
     }
   }
 
+  this.recycleBlocks_ = this.recycleBlocks_.filter(function(block) {
+    return recyclable[block.id].indexOf(block) !== -1;
+  });
   this.emptyRecycleBlocks_();
 
   this.layout_(contents, gaps);
@@ -585,6 +591,52 @@ Blockly.Flyout.prototype.show = function(xmlList) {
   this.workspace_.addChangeListener(this.reflowWrapper_);
 
   this.recordCategoryScrollPositions_();
+};
+
+/**
+ * The field of a variable or list reporter that still shows its variable and so
+ * can be reused. A local variable is only reused while it is the same model, so
+ * nothing carries over from one sprite to another.
+ * @param {!Blockly.Block} block A flyout block.
+ * @return {Blockly.FieldVariableGetter} The field, or null.
+ * @private
+ */
+Blockly.Flyout.prototype.getReusableVariableField_ = function(block) {
+  if (block.type !== 'data_variable' && block.type !== 'data_listcontents') {
+    return null;
+  }
+  var field = block.inputList.length === 1 && block.inputList[0].fieldRow[0];
+  if (!(field instanceof Blockly.FieldVariableGetter)) {
+    return null;
+  }
+  var old = field.getVariable();
+  var current = this.targetWorkspace_ &&
+      this.targetWorkspace_.getVariableById(block.id);
+  if (!old || !current || old.getId() !== block.id ||
+      current.type !== old.type || current.name !== field.text_ ||
+      (current !== old && (current.isLocal || old.isLocal))) {
+    return null;
+  }
+  return field;
+};
+
+/**
+ * Point a recycled variable reporter at the current model of its variable.
+ * @param {!Blockly.Block} block Recycled block.
+ * @param {!Element} xml What the flyout is about to show in its place.
+ * @return {boolean} False if the block is out of date and must be rebuilt.
+ * @private
+ */
+Blockly.Flyout.prototype.refreshRecycledBlock_ = function(block, xml) {
+  if (block.type !== 'data_variable' && block.type !== 'data_listcontents') {
+    return true;
+  }
+  var field = this.getReusableVariableField_(block);
+  if (!field || xml.getAttribute('type') !== block.type) {
+    return false;
+  }
+  field.variable_ = this.targetWorkspace_.getVariableById(block.id);
+  return true;
 };
 
 /**
@@ -730,7 +782,8 @@ Blockly.Flyout.prototype.clearOldBlocks_ = function() {
   for (var i = 0, block; block = oldBlocks[i]; i++) {
     if (block.workspace == this.workspace_) {
       if (this.recyclingEnabled_ &&
-          Blockly.scratchBlocksUtils.blockIsRecyclable(block)) {
+          (Blockly.scratchBlocksUtils.blockIsRecyclable(block) ||
+          this.getReusableVariableField_(block))) {
         this.recycleBlock_(block);
       } else {
         block.dispose(false, false);
