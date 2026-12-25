@@ -227,15 +227,21 @@ Blockly.Frame.prototype.createDom_ = function() {
  */
 Blockly.Frame.prototype.bringToFront = function() {
   var canvas = this.workspace.getCanvas();
-  var children = canvas.childNodes;
-  var firstBlock = null;
-  for (var i = 0; i < children.length; i++) {
-    if (!Blockly.utils.hasClass(children[i], 'blocklyFrame')) {
-      firstBlock = children[i];
-      break;
-    }
+  canvas.insertBefore(this.svgGroup_, Blockly.Frame.firstBlockIn(canvas));
+};
+
+/**
+ * Find where the frames end and the blocks begin.
+ * @param {!Element} canvas Block canvas.
+ * @return {Element} The first child that is not a frame, or null.
+ * @package
+ */
+Blockly.Frame.firstBlockIn = function(canvas) {
+  var child = canvas.firstElementChild;
+  while (child && Blockly.utils.hasClass(child, 'blocklyFrame')) {
+    child = child.nextElementSibling;
   }
-  canvas.insertBefore(this.svgGroup_, firstBlock);
+  return child;
 };
 
 /**

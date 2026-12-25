@@ -706,7 +706,16 @@ Blockly.WorkspaceSvg.prototype.resizeContents = function() {
     return;
   }
   if (this.scrollbar) {
-    this.scrollbar.update();
+    var metrics = this.getMetrics();
+    if (metrics && metrics.viewWidth > 0 && metrics.viewHeight > 0 &&
+        (metrics.viewLeft >= metrics.contentLeft + metrics.contentWidth ||
+        metrics.viewTop >= metrics.contentTop + metrics.contentHeight ||
+        metrics.viewLeft + metrics.viewWidth <= metrics.contentLeft ||
+        metrics.viewTop + metrics.viewHeight <= metrics.contentTop)) {
+      this.scrollbar.resize();
+    } else {
+      this.scrollbar.update(metrics);
+    }
   }
   this.updateInverseScreenCTM();
 };
@@ -1828,6 +1837,9 @@ Blockly.WorkspaceSvg.prototype.cleanUp = function() {
   Blockly.Events.setGroup(false);
   this.setResizesEnabled(true);
   this.resizeContents();
+  if (this.scrollbar) {
+    this.scrollbar.resize();
+  }
 };
 
 /**

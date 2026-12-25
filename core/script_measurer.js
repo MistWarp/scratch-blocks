@@ -3,6 +3,8 @@
 goog.provide('Blockly.ScriptMeasurer');
 
 goog.require('Blockly.utils');
+goog.require('goog.array');
+goog.require('goog.dom');
 
 /**
  * @param {!Blockly.WorkspaceSvg} workspace Workspace the scripts are for.
@@ -262,6 +264,7 @@ Blockly.ScriptMeasurer.prototype.createTemplate_ = function(desc) {
   var workspace = this.workspace_;
   var block = null;
   var blocks = [];
+  var failed = true;
   var known = workspace.topBlocks_.length;
   try {
     block = workspace.newBlock(desc.opcode);
@@ -277,12 +280,17 @@ Blockly.ScriptMeasurer.prototype.createTemplate_ = function(desc) {
       blocks[i].setConnectionsHidden(true);
       this.stubVariables_(blocks[i]);
       blocks[i].initSvg();
+      blocks[i].renderMoveConnections_ = function() {};
       blocks[i].render(false, true);
     }
+    failed = false;
   } finally {
     var added = workspace.topBlocks_.splice(known);
     for (var j = 0; j < added.length; j++) {
       this.forget_(added[j]);
+      if (failed) {
+        this.discard_(added[j]);
+      }
     }
     goog.dom.removeChildren(this.staging_);
   }
@@ -352,6 +360,25 @@ Blockly.ScriptMeasurer.prototype.forget_ = function(root) {
     if (block.onchangeWrapper_) {
       this.workspace_.removeChangeListener(block.onchangeWrapper_);
     }
+  }
+};
+
+/**
+ * @param {!Blockly.BlockSvg} root Top block.
+ * @private
+ */
+Blockly.ScriptMeasurer.prototype.discard_ = function(root) {
+  var workspace = this.workspace_;
+  var resizesEnabled = workspace.resizesEnabled_;
+  workspace.resizesEnabled_ = false;
+  workspace.topBlocks_.push(root);
+  Blockly.Events.disable();
+  try {
+    root.dispose(false);
+  } finally {
+    Blockly.Events.enable();
+    workspace.resizesEnabled_ = resizesEnabled;
+    goog.array.remove(workspace.topBlocks_, root);
   }
 };
 
@@ -597,6 +624,11 @@ Blockly.ScriptMeasurer.prototype.createOutline = function(job) {
 };
 
 Blockly.ScriptMeasurer.prototype.dispose = function() {
+  for (var key in this.templates_) {
+    if (this.templates_[key]) {
+      this.discard_(this.templates_[key].block);
+    }
+  }
   this.templates_ = Object.create(null);
   this.layouts_.clear();
   this.workspace_ = null;

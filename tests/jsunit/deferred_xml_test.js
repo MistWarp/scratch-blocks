@@ -33,6 +33,7 @@ function deferredXmlTest(run) {
   var view = {viewLeft: 0, viewTop: 0, viewWidth: 600, viewHeight: 480};
   ws.getMetrics = function() { return view; };
   ws.resizeContents = function() {};
+  ws.scrollbar.resize = function() {};
   var ctx = {
     blocks: {
       near: {id: 'near', opcode: 'deferred_test', topLevel: true,
@@ -1174,14 +1175,74 @@ function test_scrollingIsNotMovedByContentChanges() {
     ws.scroll(-110, -200010);
     assertEquals(-110, ws.scrollX);
     assertEquals(-200010, ws.scrollY);
-    ws.deferredContentBounds_ = {left: 0, top: 0, right: 100, bottom: 1000};
+    var half = ws.getMetrics().viewHeight / 2;
+    ws.deferredContentBounds_ = {left: 0, top: 0, right: 100, bottom: 200010 - half + 10};
     ws.resizeContents();
     assertEquals(-110, ws.scrollX);
     assertEquals(-200010, ws.scrollY);
     ws.scrollbar.resize();
-    assertTrue('Resizing the workspace brings the content back', ws.scrollY > -2000);
+    assertTrue('Resizing the workspace keeps to the content', ws.scrollY > -200010);
+    ws.deferredContentBounds_ = {left: 0, top: 0, right: 100, bottom: 1000};
+    ws.resizeContents();
+    assertTrue('A view with nothing left near it goes back to the blocks', ws.scrollY > -2000);
   } finally {
     ws.dispose();
     div.style.display = 'none';
+  }
+}
+
+function test_deferredLoadSettlesWithNothingNearTheViewport() {
+  deferredXmlTest(function(ws, ctx, view, flush) {
+    var done = 0;
+    view.viewLeft = view.viewTop = -500000;
+    Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred(
+        Blockly.Xml.textToDom('<xml/>'), ws, {onDone: function() { done++; }}, ctx);
+    flush();
+    assertEquals(1, done);
+    assertEquals(0, ws.getTopBlocks(false).length);
+  });
+}
+
+function test_loadingAndTidyingBringTheViewToTheBlocks() {
+  var div = document.getElementById('blocklyDiv');
+  div.style.display = 'block';
+  Blockly.Blocks.deferred_test = {
+    init: function() {
+      this.appendDummyInput().appendField('x');
+      this.setColour('#123456');
+    }
+  };
+  var ws = Blockly.inject('blocklyDiv', {scrollbars: true});
+  var xml = Blockly.Xml.textToDom(
+      '<xml><block type="deferred_test" id="a" x="10" y="10"/>' +
+      '<block type="deferred_test" id="b" x="9000" y="20"/></xml>');
+  try {
+    ws.scrollX = -7500;
+    ws.scrollY = -11300;
+    Blockly.Xml.clearWorkspaceAndLoadFromXml(xml, ws);
+    assertTrue(ws.scrollY > -1000);
+    ws.scroll(-8800, 0);
+    ws.cleanUp();
+    assertTrue(ws.scrollX > -1000);
+    ws.scrollX = -7500;
+    ws.scrollY = -11300;
+    Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred(xml, ws);
+    assertTrue(ws.scrollY > -1000);
+  } finally {
+    ws.dispose();
+    div.style.display = 'none';
+    delete Blockly.Blocks.deferred_test;
+  }
+}
+
+function test_measuringWorksWhenRenderIsWrapped() {
+  var render = Blockly.BlockSvg.prototype.render;
+  Blockly.BlockSvg.prototype.render = function(opt_bubble) {
+    return render.call(this, opt_bubble);
+  };
+  try {
+    checkMeasuredScripts(false);
+  } finally {
+    Blockly.BlockSvg.prototype.render = render;
   }
 }

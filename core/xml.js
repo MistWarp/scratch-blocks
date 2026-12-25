@@ -412,6 +412,17 @@ Blockly.Xml.textToDom = function(text) {
 };
 
 /**
+ * Bring the view back to the blocks after all of them were replaced.
+ * @param {!Blockly.Workspace} workspace The workspace.
+ * @private
+ */
+Blockly.Xml.scrollToContent_ = function(workspace) {
+  if (workspace.scrollbar) {
+    workspace.scrollbar.resize();
+  }
+};
+
+/**
  * Clear the given workspace then decode an XML DOM and
  * create blocks on the workspace.
  * @param {!Element} xml XML DOM.
@@ -429,6 +440,7 @@ Blockly.Xml.clearWorkspaceAndLoadFromXml = function(xml, workspace) {
   }
   var blockIds = Blockly.Xml.domToWorkspace(xml, workspace);
   workspace.setResizesEnabled(true);
+  Blockly.Xml.scrollToContent_(workspace);
   workspace.setToolboxRefreshEnabled(true);
   return blockIds;
 };
@@ -616,6 +628,7 @@ Blockly.Xml.clearWorkspaceAndLoadFromXmlDeferred = function(xml, workspace,
   } finally {
     Blockly.Events.enable();
     workspace.setResizesEnabled(true);
+    Blockly.Xml.scrollToContent_(workspace);
     workspace.setToolboxRefreshEnabled(true);
   }
 };
@@ -923,7 +936,7 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
     script.placeholder.setAttribute('transform', 'translate(' + script.x + ',' +
         script.y + ')' + (workspace.RTL ? ' scale(-1 1)' : ''));
     if (inCollapsedFrame(script)) script.placeholder.style.display = 'none';
-    canvas.insertBefore(script.placeholder, canvas.firstChild);
+    canvas.insertBefore(script.placeholder, Blockly.Frame.firstBlockIn(canvas));
     return true;
   };
 
@@ -1636,18 +1649,18 @@ Blockly.Xml.startDeferredRender_ = function(workspace, scripts, callbacks) {
         }
       }
       flushReveals(!pick || pick.dist > 0, viewport);
-      if (firstFrame) {
-        firstFrame = false;
-        if (viewport) {
-          showOutlines(viewport,
-              now() + Blockly.Xml.DEFERRED_FIRST_FRAME_BUDGET_MS);
-        }
-        // A deliberately long first frame says nothing about how busy the
-        // page is, so don't let it shrink the budget for the frames after.
-        lastFrameTime = 0;
-        Blockly.Xml.perfMark_('first-frame-done');
-        Blockly.Xml.perfMeasure_('first-frame', 'switch-start', 'first-frame-done');
+    }
+    if (firstFrame) {
+      firstFrame = false;
+      if (viewport) {
+        showOutlines(viewport,
+            now() + Blockly.Xml.DEFERRED_FIRST_FRAME_BUDGET_MS);
       }
+      // A deliberately long first frame says nothing about how busy the
+      // page is, so don't let it shrink the budget for the frames after.
+      lastFrameTime = 0;
+      Blockly.Xml.perfMark_('first-frame-done');
+      Blockly.Xml.perfMeasure_('first-frame', 'switch-start', 'first-frame-done');
     }
     if (boundsDirty) {
       updateBounds();
@@ -3182,6 +3195,7 @@ Blockly.Xml.clearWorkspaceAndLoadFromDescs = function(xml, descs, workspace) {
   } finally {
     Blockly.Events.enable();
     workspace.setResizesEnabled(true);
+    Blockly.Xml.scrollToContent_(workspace);
     workspace.setToolboxRefreshEnabled(true);
   }
 };
