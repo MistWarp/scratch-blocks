@@ -2859,7 +2859,9 @@ Blockly.Xml.descUsesVariable_ = function(desc, ctx, variable, byNameOnly) {
     seen[blockId] = true;
     for (var fieldName in block.fields) {
       var field = block.fields[fieldName];
-      if (field.id ? !byNameOnly && field.id == id :
+      // An ID the workspace does not have resolves to the variable of that name.
+      if (field.id && variable.workspace.getVariableById(field.id) ?
+          !byNameOnly && field.id == id :
           (typeof field.variableType == 'string' || field.name == 'VARIABLE' ||
               field.name == 'LIST') &&
           Blockly.Xml.descFieldValue_(field) === variable.name) {

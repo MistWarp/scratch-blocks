@@ -635,7 +635,15 @@ Blockly.Flyout.prototype.refreshRecycledBlock_ = function(block, xml) {
   if (!field || xml.getAttribute('type') !== block.type) {
     return false;
   }
-  field.variable_ = this.targetWorkspace_.getVariableById(block.id);
+  var current = this.targetWorkspace_.getVariableById(block.id);
+  if (field.variable_ !== current) {
+    field.variable_ = current;
+    // The variable was created again, for example by loading a project. The VM
+    // drops the monitor block of a deleted variable and adds it back on create.
+    if (Blockly.Events.isEnabled()) {
+      Blockly.Events.fire(new Blockly.Events.BlockCreate(block));
+    }
+  }
   return true;
 };
 

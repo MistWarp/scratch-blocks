@@ -326,3 +326,56 @@ function test_deletingAVariableFindsUsesInUnloadedXmlScripts() {
     assertNull(ws.getBlockById('unrelated'));
   });
 }
+
+function test_reusedVariablesAreAnnouncedWhenCreatedAgain() {
+  paletteTest(function(ws) {
+    addPaletteVariables(ws);
+    showPalette(ws);
+    var score = flyoutVariable(ws, 'v1');
+    var created = [];
+    var oldFire = Blockly.Events.fire;
+    Blockly.Events.fire = function(event) {
+      if (event.type == Blockly.Events.CREATE) {
+        created.push(event.blockId);
+      }
+      oldFire(event);
+    };
+    try {
+      showPalette(ws);
+      assertFalse('Same variable', created.indexOf('v1') !== -1);
+      ws.setToolboxRefreshEnabled(false);
+      Blockly.Events.disable();
+      ws.clear();
+      Blockly.Events.enable();
+      addPaletteVariables(ws);
+      showPalette(ws);
+    } finally {
+      Blockly.Events.fire = oldFire;
+    }
+    assertEquals(score, flyoutVariable(ws, 'v1'));
+    assertTrue('Variable created again', created.indexOf('v1') !== -1);
+    assertTrue('List created again', created.indexOf('l1') !== -1);
+  });
+}
+
+function test_unknownVariableIdsCountAsUsesByName() {
+  var ws = new Blockly.Workspace();
+  Blockly.Events.disable();
+  try {
+    var variable = ws.createVariable('score', '', 'v1');
+    ws.createVariable('other', '', 'v2');
+    var uses = function(id) {
+      var blocks = {a: {id: 'a', inputs: {}, next: null, fields: {
+        VARIABLE: {name: 'VARIABLE', id: id, value: 'score', variableType: ''}}}};
+      return [false, true].map(function(byNameOnly) {
+        return Blockly.Xml.descUsesVariable_(blocks.a, {blocks: blocks}, variable, byNameOnly);
+      });
+    };
+    assertArrayEquals([true, true], uses('gone'));
+    assertArrayEquals([true, false], uses('v1'));
+    assertArrayEquals([false, false], uses('v2'));
+  } finally {
+    Blockly.Events.enable();
+    ws.dispose();
+  }
+}
