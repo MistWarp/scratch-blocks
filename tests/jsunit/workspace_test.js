@@ -369,3 +369,43 @@ function test_deleteVariableById_Trivial() {
   assertEquals('name2', block_var_name);
   workspaceTest_tearDown();
 }
+
+function undoLimitTest_fireEdits(groups) {
+  for (var i = 0; i < groups.length; i++) {
+    workspace.fireChangeListener({recordUndo: true, group: groups[i]});
+  }
+}
+
+function undoLimitTest_groups() {
+  return workspace.undoStack_.map(function(event) {
+    return event.group;
+  }).join('');
+}
+
+function test_undoLimit_ForgetsOldestWholeActions() {
+  workspaceTest_setUp();
+  workspace.MAX_UNDO = 4;
+  undoLimitTest_fireEdits(['a', 'a', 'b', 'c']);
+  assertEquals('aabc', undoLimitTest_groups());
+  undoLimitTest_fireEdits(['d']);
+  assertEquals('bcd', undoLimitTest_groups());
+  workspaceTest_tearDown();
+}
+
+function test_undoLimit_NeverSplitsTheNewestAction() {
+  workspaceTest_setUp();
+  workspace.MAX_UNDO = 3;
+  undoLimitTest_fireEdits(['a', 'b', 'b', 'b', 'b', 'b']);
+  assertEquals('bbbbb', undoLimitTest_groups());
+  undoLimitTest_fireEdits(['c']);
+  assertEquals('c', undoLimitTest_groups());
+  workspaceTest_tearDown();
+}
+
+function test_undoLimit_CountsUngroupedEditsSeparately() {
+  workspaceTest_setUp();
+  workspace.MAX_UNDO = 2;
+  undoLimitTest_fireEdits(['', '', '']);
+  assertEquals(2, workspace.undoStack_.length);
+  workspaceTest_tearDown();
+}
