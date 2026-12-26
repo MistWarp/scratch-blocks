@@ -658,15 +658,37 @@ Blockly.Workspace.prototype.fireChangeListener = function(event) {
   if (event.recordUndo) {
     this.undoStack_.push(event);
     this.redoStack_.length = 0;
-    if (this.undoStack_.length > this.MAX_UNDO) {
-      this.undoStack_.unshift();
-    }
+    this.trimUndoStack_();
   }
   // Copy listeners in case a listener attaches/detaches itself.
   var currentListeners = this.listeners_.slice();
   for (var i = 0, func; func = currentListeners[i]; i++) {
     func(event);
   }
+};
+
+/**
+ * Forget the oldest actions once there are more than MAX_UNDO events. An action
+ * is always forgotten as a whole, and the newest one is always kept.
+ * @private
+ */
+Blockly.Workspace.prototype.trimUndoStack_ = function() {
+  var stack = this.undoStack_;
+  if (stack.length <= this.MAX_UNDO) {
+    return;
+  }
+  var remove = stack.length - this.MAX_UNDO;
+  while (remove < stack.length && stack[remove].group &&
+      stack[remove].group == stack[remove - 1].group) {
+    remove++;
+  }
+  if (remove == stack.length) {
+    var newestGroup = stack[stack.length - 1].group;
+    while (remove > 0 && stack[remove - 1].group == newestGroup) {
+      remove--;
+    }
+  }
+  stack.splice(0, remove);
 };
 
 /**
